@@ -132,7 +132,7 @@ student can be bookmarked, shared, and opened in a second tab:
 
 | Path | What it is |
 | --- | --- |
-| `/teacher/dashboard` | where logging in lands: the four sections, the CSV downloads, and the two buttons that run `backup-db.js` and `export-progsnap2.js` on the server |
+| `/teacher/dashboard` | where logging in lands: the five sections, the CSV downloads, and the two buttons that run `backup-db.js` and `export-progsnap2.js` on the server |
 | `/assignments` | assignments as tiles - title, type, when it was created, how much of it is waiting to be marked |
 | `/assignments?id=N` | one assignment: the roster, reviewing a student's work, the mark, the discussion, editing and deleting |
 | `/assignments/new` | the creation form |
@@ -144,6 +144,7 @@ student can be bookmarked, shared, and opened in a second tab:
 | `/notifications?id=N` | editing or deleting one |
 | `/notifications/new` | writing one |
 | `/mirror` | the files the sandbox can download (see *The file mirror* below) |
+| `/materials`, `/materials/new`, `/materials?id=N` | list, create and edit lecture notes and downloadable course files |
 | `/student-assignment-work?student=S&assignment=A` | one student's work on one assignment: versions, the code, the mark, the discussion. Reached from the assignment's roster and from the student's own list, and `from` only decides where the back link goes |
 
 A student-and-assignment pair has no id of its own in the database - a student
@@ -156,9 +157,13 @@ halves rather than inventing a composite id to decode.
 | Path | What it is |
 | --- | --- |
 | `/student/dashboard` | where logging in lands: their own details, and a row per assignment - type, deadline, status, handed in on time or late, and the mark |
+| `/student/materials` | all course materials, newest first. Groups indicate the intended audience. Every student can read and download every entry. |
 | `/student/work?id=N` | one assignment: the editor (or the answer box, the attachments, or the test), its versions, the mark and the discussion |
 
-The sidebar - assignments and announcements - is on both, unchanged.
+The sidebar links to assignments, course materials and announcements.
+Only a topic is required for a material. An empty group selection means all groups.
+Attachments share the handout storage and backup in `uploads/` (10 files of
+up to 10 MiB each, up to 44 MiB of new files per save).
 `public/js/student-core.js` holds the working screen and everything around it;
 `public/js/pages/student-dashboard.js` and `student-work.js` only choose what
 to show. Whether a hand-in counts as on time is decided by the *last* submitted
@@ -367,7 +372,7 @@ through `assignmentRules.js`.
 
 ### As the teacher
 
-1. Log in - this lands on `/teacher/dashboard`, the four sections. Open
+1. Log in - this lands on `/teacher/dashboard`, the five sections. Open
    **Задания** and click **+ Новое задание**: a title, a description, and
    optional starter code. The table *Сроки и баллы по группам* is what
    actually hands the assignment out - a group left blank there does not get
@@ -656,6 +661,7 @@ java-classroom/
 ├── routes/
 │   ├── auth.js              # Login, logout, user management
 │   ├── assignments.js       # Create/list assignments
+│   ├── materials.js         # Lecture notes, audience groups and downloadable files
 │   ├── submissions.js       # Run code, save versions
 │   ├── discussions.js       # Discussion threads + messages
 │   ├── notifications.js     # Class-wide announcements

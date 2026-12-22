@@ -76,6 +76,7 @@ app.use(
 
 app.use("/api/auth", authRoutes);
 app.use("/api/assignments", assignmentRoutes);
+app.use("/api/materials", require("./routes/materials"));
 app.use("/api/submissions", submissionRoutes);
 app.use("/api/discussions", discussionRoutes);
 app.use("/api/grades", gradeRoutes);
@@ -105,6 +106,8 @@ const TEACHER_PAGES = {
   "/teacher/dashboard": "dashboard.html",
   "/assignments": "assignments.html",
   "/assignments/new": "assignment-new.html",
+  "/materials": "materials.html",
+  "/materials/new": "materials.html",
   "/students": "students.html",
   "/students/new": "students-new.html",
   "/notifications": "notifications.html",
@@ -124,6 +127,7 @@ for (const [route, file] of Object.entries(TEACHER_PAGES)) {
 const STUDENT_PAGES = {
   "/student/dashboard": "dashboard.html",
   "/student/work": "work.html",
+  "/student/materials": "materials.html",
 };
 
 for (const [route, file] of Object.entries(STUDENT_PAGES)) {

@@ -2278,8 +2278,7 @@ async function sendMessage() {
 
 // ---------- Page start-up ----------
 //
-// The student's side is two pages - the dashboard and one assignment's working
-// screen - and both load this file plus a small script of their own. What they
+// The dashboard, work and materials pages load this file plus a page script. What they
 // share happens here: who is logged in, the sidebar, the announcement banners
 // and the Log out button.
 
