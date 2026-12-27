@@ -306,7 +306,7 @@ tr.student-row:hover { background: var(--bg-panel-raised); }
 h2 { font-size: 18px; margin: 0 0 4px 0; }
 h3 { font-size: 14px; margin: 0 0 10px 0; color: var(--text-dim); text-transform: uppercase; letter-spacing: 0.04em; }
 .muted { color: var(--text-dim); font-size: 13px; }
-.grade-box { display: flex; gap: 10px; align-items: center; }
+.grade-box { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
 .grade-box input[type=number] { width: 80px; }
 
 /* --- Single-column pages (e.g. new student form) --- */
@@ -564,6 +564,34 @@ h3 { font-size: 14px; margin: 0 0 10px 0; color: var(--text-dim); text-transform
 .material-file.removed span { text-decoration: line-through; opacity: .6; }
 #material-form input[type=file] { max-width: 100%; }
 #material-form .button-row { margin-top: 20px; }
+
+/* Grade statements */
+.statement-columns { display: grid; grid-template-columns: 1fr 2fr; gap: 14px; }
+.statement-columns .card { min-width: 0; }
+#statement h2 { font-size: 17px; margin: 0 0 10px; }
+#statement label:not([hidden]) {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 6px 4px;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+#statement label:hover { background: var(--bg-panel-raised); }
+#statement input[type=checkbox] { accent-color: var(--accent); margin: 0; }
+.statement-all { color: var(--accent); border-bottom: 1px solid var(--border); }
+.statement-options { max-height: 310px; overflow-y: auto; }
+.statement-total { border-top: 1px solid var(--border); padding: 6px 0 16px; }
+.statement-total input[type=text] { flex: 1 1 280px; min-width: 0; }
+.total-tasks { margin-top: 8px; }
+.total-tasks .statement-options {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
+  column-gap: 14px;
+}
+@media (max-width: 760px) {
+  .statement-columns { grid-template-columns: 1fr; gap: 0; }
+}
 
 /* Section buttons on the dashboard. */
 .nav-tiles {

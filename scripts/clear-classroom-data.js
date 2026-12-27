@@ -84,7 +84,7 @@ const storedNames = db
      UNION ALL
      SELECT stored_name FROM material_files
      UNION ALL
-     SELECT stored_name FROM submission_uploads`
+     SELECT stored_name FROM all_student_uploads`
   )
   .all();
 

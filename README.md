@@ -140,6 +140,7 @@ student can be bookmarked, shared, and opened in a second tab:
 | `/students?id=N` | one student: everything they have done, with a row per assignment |
 | `/students?id=N&edit=1` | their details: surname, name, login, group, e-mail, and a new password when one is wanted |
 | `/students/new` | adding one student, or importing a class from CSV |
+| `/statements` | select groups and assignments and add named subtotal columns before downloading grades as CSV |
 | `/notifications` | announcements as tiles |
 | `/notifications?id=N` | editing or deleting one |
 | `/notifications/new` | writing one |
@@ -384,7 +385,12 @@ through `assignmentRules.js`.
 3. Click an assignment to see every student's latest submission status.
 4. Click a student's row to see their full version history, view any
    version's code and output, leave a grade, and hold a discussion thread.
-5. **Tests**: pick the *Test* type when creating an assignment. Two kinds —
+5. **Ведомости** opens from the dashboard or roster. All groups and assignments
+   are selected initially, including ungrouped students and archived assignments.
+   Surveys are excluded. Each optional subtotal adds a column on the right,
+   summing only recorded marks. No marks leaves a blank cell, a recorded zero
+   counts as zero. The original full CSV remains available at `/api/grades/export.csv`.
+6. **Tests**: pick the *Test* type when creating an assignment. Two kinds —
    a graded test, where choice questions carry correct answers (an open
    question may carry one too, and goes to you for marking when it does
    not), and a survey, which has no right answers and is never scored. Set
@@ -395,11 +401,11 @@ through `assignmentRules.js`.
    set for the assignment. Once a student has started, the questions are
    frozen; the dates, the time limit and the maximum can still change.
    Surveys never appear in the gradebook export.
-6. **Уведомления**: write a class-wide announcement and
+7. **Уведомления**: write a class-wide announcement and
    say how long it stays up. Every student sees it as a banner above the
    working area until then; expired ones stay in your list so you can see
    what was announced.
-7. **Файлы по сети**: upload the text files a program should
+8. **Файлы по сети**: upload the text files a program should
    be able to download, and hand out the URLs it prints next to each one
    (`http://files.local/<name>`). Then tick **Разрешить скачивание файлов
    по сети** on the assignment itself — that switch, and nothing else, is
@@ -423,17 +429,21 @@ through `assignmentRules.js`.
    back into the tree when the run ends — including a serialised object,
    which shows up as a binary file you can download but not edit — and is
    saved with the version, so the next run can read it back.
-6. A **test** is always listed, but can only be solved between the time it
+6. For a **free-form assignment**, attach files with **Приложить**, then click
+   **Сдать**. Only this second step records a submission and its time. Existing
+   attachments from before the update remain available as drafts. Replacing
+   or deleting a working file leaves all submitted versions intact.
+7. A **test** is always listed, but can only be solved between the time it
    opens and its deadline — outside that window it says so and the
    questions stay hidden. Inside it, one button opens the questions and
    starts the clock. Answers are saved as you give them, so when the time
    runs out everything recorded is handed in automatically. One attempt
    each.
-7. Announcements from the teacher appear as banners above the working
+8. Announcements from the teacher appear as banners above the working
    area. Closing one hides it for the rest of your session; the
    **Уведомления** list in the sidebar still holds everything active,
    and clicking an entry brings its banner back.
-8. Use the discussion box to ask questions. Whichever version is currently
+9. Use the discussion box to ask questions. Whichever version is currently
    loaded in your editor gets linked to your next message automatically,
    so your teacher can jump straight to the code you're asking about.
 

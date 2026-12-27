@@ -104,6 +104,7 @@ app.use(express.static(path.join(__dirname, "public")));
 // ---------------------------------------------------------------------
 const TEACHER_PAGES = {
   "/teacher/dashboard": "dashboard.html",
+  "/statements": "statements.html",
   "/assignments": "assignments.html",
   "/assignments/new": "assignment-new.html",
   "/materials": "materials.html",

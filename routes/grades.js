@@ -7,9 +7,57 @@ const progsnap = require("../progsnap");
 
 const router = express.Router();
 
-// Teacher-only: the whole gradebook as CSV - one row per student, one column
-// per assignment, scores where they meet.
+function statementAssignments() {
+  return db.prepare(`SELECT id, title, archived FROM assignments
+    WHERE type <> 'test' OR test_kind = 'graded'
+    ORDER BY created_at, id`).all();
+}
+
+function statementGroups() {
+  return db.prepare(`SELECT COALESCE(group_name, '') AS name, COUNT(*) AS count
+    FROM users WHERE role = 'student' GROUP BY COALESCE(group_name, '')
+    ORDER BY name = '', name`).all();
+}
+
+router.get("/options", requireLogin, requireRole("teacher"), (req, res) => {
+  res.json({ groups: statementGroups(), assignments: statementAssignments() });
+});
+
+// Keep the full export available at the original URL.
 router.get("/export.csv", requireLogin, requireRole("teacher"), (req, res) => {
+  sendStatement(res, null, statementAssignments(), []);
+});
+
+router.post("/export.csv", requireLogin, requireRole("teacher"), (req, res) => {
+  const { groups, assignmentIds, subtotals = [] } = req.body;
+  const fail = error => res.status(400).json({ error });
+  const availableGroups = new Set(statementGroups().map(g => g.name));
+  if (!Array.isArray(groups) || !groups.length || groups.some(g => !availableGroups.has(g))) {
+    return fail("Выберите группы из списка");
+  }
+  if (!Array.isArray(assignmentIds) || !assignmentIds.length) {
+    return fail("Выберите хотя бы одно задание");
+  }
+  const selected = new Set(assignmentIds);
+  const assignments = statementAssignments().filter(a => selected.has(a.id));
+  if (assignments.length !== assignmentIds.length) {
+    return fail("Проверьте список заданий и обновите страницу");
+  }
+  if (!Array.isArray(subtotals)) return fail("Проверьте промежуточные итоги");
+  for (const field of subtotals) {
+    if (!field || typeof field.name !== "string" || !field.name.trim()) {
+      return fail("Укажите название каждого итога");
+    }
+    const ids = field.assignmentIds;
+    if (!Array.isArray(ids) || !ids.length || new Set(ids).size !== ids.length ||
+        ids.some(id => !selected.has(id))) {
+      return fail("Для каждого итога выберите задания из ведомости");
+    }
+  }
+  sendStatement(res, new Set(groups), assignments, subtotals);
+});
+
+function sendStatement(res, groups, assignments, subtotals) {
   const students = db
     .prepare(
       // Surname first, the way the class register reads.
@@ -18,16 +66,6 @@ router.get("/export.csv", requireLogin, requireRole("teacher"), (req, res) => {
               display_name AS displayName, group_name AS groupName
        FROM users WHERE role = 'student'
        ORDER BY group_name IS NULL, group_name, last_name, first_name`
-    )
-    .all();
-
-  // Surveys are never scored, so they have no column here - only tests that
-  // are actually marked, and every other kind of assignment.
-  const assignments = db
-    .prepare(
-      `SELECT id, title FROM assignments
-       WHERE type <> 'test' OR test_kind = 'graded'
-       ORDER BY created_at`
     )
     .all();
 
@@ -40,14 +78,18 @@ router.get("/export.csv", requireLogin, requireRole("teacher"), (req, res) => {
   // used to be spelled out here, which made the header unreadable in a
   // spreadsheet. The group is a column of its own, and the maxima live in the
   // assignment itself.
-  const rows = [["Студент", "Группа", ...assignments.map((a) => a.title)]];
+  const rows = [["Студент", "Группа", ...assignments.map(a => a.title),
+    ...subtotals.map(field => field.name.trim())]];
   for (const student of students) {
+    if (groups && !groups.has(student.groupName || "")) continue;
+    const scoreFor = id => scoreByPair.get(`${student.id}:${id}`);
     rows.push([
       student.fullName || student.displayName,
       student.groupName || "",
-      ...assignments.map((a) => {
-        const score = scoreByPair.get(`${student.id}:${a.id}`);
-        return score === undefined || score === null ? "" : score;
+      ...assignments.map(a => scoreFor(a.id) ?? ""),
+      ...subtotals.map(field => {
+        const values = field.assignmentIds.map(scoreFor).filter(value => value != null);
+        return values.length ? values.reduce((sum, score) => sum + score, 0) : "";
       }),
     ]);
   }
@@ -59,7 +101,7 @@ router.get("/export.csv", requireLogin, requireRole("teacher"), (req, res) => {
     `attachment; filename="grades-${stamp}.csv"`
   );
   res.send(toCsv(rows));
-});
+}
 
 // Scores are whole numbers from 0 up to the assignment's own maximum
 // (or null to clear the grade).
@@ -120,10 +162,10 @@ router.put(
 
     db.prepare(
       `INSERT INTO grades (assignment_id, student_id, score, feedback, graded_by, updated_at)
-       VALUES (?, ?, ?, ?, ?, datetime('now'))
+       VALUES (?, ?, ?, ?, ?, strftime('%Y-%m-%d %H:%M:%f','now'))
        ON CONFLICT(assignment_id, student_id)
        DO UPDATE SET score = excluded.score, feedback = excluded.feedback,
-                     graded_by = excluded.graded_by, updated_at = datetime('now')`
+                     graded_by = excluded.graded_by, updated_at = excluded.updated_at`
     ).run(
       req.params.assignmentId,
       studentId,
@@ -151,6 +193,23 @@ router.put(
       extra: { "X-RawScore": normalized.value, "X-MaxScore": maxScore },
     });
 
+    if (req.body.goNext === true && grade.score !== null) {
+      // Same pending rule as /review/pending, limited to markable attempts on this test.
+      const next = db.prepare(`
+        SELECT t.student_id AS studentId
+        FROM test_attempts t
+        JOIN assignments a ON a.id = t.assignment_id
+        JOIN users u ON u.id = t.student_id
+        ${rules.RULE_JOIN_FOR_USERS}
+        LEFT JOIN grades g ON g.assignment_id = a.id AND g.student_id = u.id
+        WHERE a.id = ? AND a.type = 'test' AND a.test_kind = 'graded'
+          AND t.student_id <> ? AND t.submitted_at IS NOT NULL
+          AND r.max_score IS NOT NULL
+          AND (g.score IS NULL OR g.updated_at < t.submitted_at)
+        ORDER BY t.submitted_at, t.id LIMIT 1
+      `).get(req.params.assignmentId, studentId);
+      return res.json({ grade, nextStudentId: next ? next.studentId : null });
+    }
     res.json({ grade });
   }
 );

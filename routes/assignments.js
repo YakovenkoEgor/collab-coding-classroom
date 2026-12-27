@@ -31,13 +31,9 @@ function normalizeType(type) {
 }
 
 // SQL fragment: has this student handed in anything for assignment `a`?
-// Free-form assignments have no versions, so an attached file counts instead.
 // Both placeholders take the student id.
 const HAS_SUBMITTED_SQL = `
   CASE
-    WHEN a.type = 'freeform'
-      THEN EXISTS (SELECT 1 FROM submission_uploads u
-                   WHERE u.assignment_id = a.id AND u.student_id = ?)
     WHEN a.type = 'test'
       THEN EXISTS (SELECT 1 FROM test_attempts t
                    WHERE t.assignment_id = a.id AND t.student_id = ?
@@ -240,10 +236,9 @@ router.get("/", requireLogin, (req, res) => {
        FROM assignments a ${rules.RULE_JOIN_FOR_STUDENT}
        ${where} ORDER BY a.created_at DESC`
     )
-    // Three placeholders in HAS_SUBMITTED_SQL plus the one in the rule join,
+    // Two placeholders in HAS_SUBMITTED_SQL plus the one in the rule join,
     // all of them this student's id.
     .all(
-      req.session.user.id,
       req.session.user.id,
       req.session.user.id,
       req.session.user.id
@@ -284,19 +279,11 @@ router.get("/review/pending", requireLogin, requireRole("teacher"), (req, res) =
   const rows = db
     .prepare(
       `WITH latest_submitted AS (
-         -- versioned work (code and text)
+         -- All versioned work, including submitted attachments
          SELECT s.assignment_id, s.student_id, MAX(s.created_at) AS last_submitted
          FROM submissions s
-         JOIN assignments a ON a.id = s.assignment_id
-         WHERE s.status = 'submitted' AND a.type <> 'freeform'
+         WHERE s.status = 'submitted'
          GROUP BY s.assignment_id, s.student_id
-         UNION ALL
-         -- free-form work: the attached files are the submission
-         SELECT u.assignment_id, u.student_id, MAX(u.created_at)
-         FROM submission_uploads u
-         JOIN assignments a ON a.id = u.assignment_id
-         WHERE a.type = 'freeform'
-         GROUP BY u.assignment_id, u.student_id
          UNION ALL
          -- a handed-in test. Surveys are never marked, so they never wait
          -- for review.
@@ -369,12 +356,9 @@ router.get("/summary/me", requireLogin, requireRole("student"), (req, res) => {
     .all(studentId, studentId, studentId, studentId, studentId, studentId);
 
   const summary = rows.map((row) => {
-    // A test is handed in by submitting an attempt; free-form work is handed
-    // in by attaching files, and has no version to time-stamp.
     const handedInAt =
       row.type === "test" ? row.testSubmittedAt : row.submittedAt || null;
-    const handedIn =
-      row.type === "freeform" ? row.uploadCount > 0 : !!handedInAt;
+    const handedIn = !!handedInAt;
 
     let timeliness = null;
     if (handedIn && row.deadline && handedInAt) {
@@ -992,7 +976,7 @@ router.delete("/:id", requireLogin, requireRole("teacher"), (req, res) => {
     .prepare("SELECT stored_name FROM assignment_files WHERE assignment_id = ?")
     .all(assignment.id);
   const studentUploads = db
-    .prepare("SELECT stored_name FROM submission_uploads WHERE assignment_id = ?")
+    .prepare("SELECT stored_name FROM all_student_uploads WHERE assignment_id = ?")
     .all(assignment.id);
 
   // Children first - foreign keys are enforced.
@@ -1025,6 +1009,8 @@ router.delete("/:id", requireLogin, requireRole("teacher"), (req, res) => {
     );
     testing.deleteTestData(assignment.id);
     db.prepare("DELETE FROM submission_uploads WHERE assignment_id = ?").run(assignment.id);
+    // Keep process events, but release the FK to the deleted assignment.
+    db.prepare("UPDATE events SET assignment_id = NULL WHERE assignment_id = ?").run(assignment.id);
     db.prepare("DELETE FROM assignments WHERE id = ?").run(assignment.id);
   });
 
@@ -1085,7 +1071,6 @@ router.get(
          FROM assignments WHERE id = ?`
       )
       .get(req.params.id);
-    const isFreeform = assignment && assignment.type === "freeform";
     const isTest = assignment && assignment.type === "test";
 
     const rows = db
@@ -1100,17 +1085,22 @@ router.get(
              r.max_score AS maxScore,
              CASE WHEN r.deadline IS NOT NULL OR r.max_score IS NOT NULL
                   THEN 1 ELSE 0 END AS isActive,
-             s.version_number AS latestVersion, s.status, s.created_at AS lastActivity,
+             s.version_number AS latestVersion,
+             COALESCE(s.status, CASE WHEN up.lastUpload IS NOT NULL THEN 'draft' END) AS status,
+             COALESCE(s.created_at, up.lastUpload) AS lastActivity,
              g.score, g.feedback,
-             (SELECT COUNT(*) FROM submission_uploads up
-              WHERE up.assignment_id = ? AND up.student_id = u.id) AS fileCount,
-             (SELECT MAX(created_at) FROM submission_uploads up
-              WHERE up.assignment_id = ? AND up.student_id = u.id) AS lastUpload,
+             CASE WHEN s.id IS NULL THEN COALESCE(up.fileCount, 0)
+                  ELSE (SELECT COUNT(*) FROM submitted_uploads WHERE submission_id = s.id)
+             END AS fileCount,
              t.id AS attemptId, t.started_at AS attemptStarted,
              t.submitted_at AS attemptSubmitted
       FROM users u
       JOIN assignments a ON a.id = ?
       ${rules.RULE_JOIN_FOR_USERS}
+      LEFT JOIN (
+        SELECT student_id, COUNT(*) AS fileCount, MAX(created_at) AS lastUpload
+        FROM submission_uploads WHERE assignment_id = ? GROUP BY student_id
+      ) up ON up.student_id = u.id
       LEFT JOIN (
         SELECT * FROM submissions
         WHERE assignment_id = ?
@@ -1127,10 +1117,8 @@ router.get(
       ORDER BY u.last_name, u.first_name, u.display_name
     `
       )
-      // fileCount, lastUpload, the assignment join, the two submission
-      // sub-queries, and grades - every one of them the assignment id.
+      // Assignment, uploads, two submission subqueries, grade and test.
       .all(
-        req.params.id,
         req.params.id,
         req.params.id,
         req.params.id,
@@ -1185,11 +1173,9 @@ router.get(
           lastActivity: isTest
             ? (test && (test.submittedAt || test.startedAt)) || null
             : row.lastActivity,
-          hasSubmitted: isFreeform
-            ? row.fileCount > 0
-            : isTest
-              ? !!(test && test.state === "submitted")
-              : row.status === "submitted",
+          hasSubmitted: isTest
+            ? !!(test && test.state === "submitted")
+            : row.status === "submitted",
         });
       }),
       groupRules: rules.rulesForAssignment(req.params.id),

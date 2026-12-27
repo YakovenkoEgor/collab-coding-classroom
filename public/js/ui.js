@@ -537,3 +537,17 @@ document.addEventListener(
   },
   true
 );
+
+// Shared by the student's working copy and the teacher's read-only review.
+function uploadHistoryHtml(history, review = false) {
+  return history.map((version, index) => {
+    const when = new Date(version.submittedAt.replace(" ", "T") + "Z").toLocaleString("ru-RU");
+    return `<details ${review && !index ? "open" : ""}>
+      <summary>Версия ${version.version} · ${when}</summary>
+      ${version.files.map(f => `<div class="file-item">
+        <a href="/api/uploads/${f.id}/download">${escapeHtml(f.originalName)}</a>
+        <span class="muted">${formatSize(f.size)}</span>
+      </div>`).join("")}
+    </details>`;
+  }).join("");
+}

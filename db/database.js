@@ -85,9 +85,7 @@ CREATE TABLE IF NOT EXISTS assignment_starter_files (
   UNIQUE(assignment_id, filename)
 );
 
--- Files a student attaches to a free-form assignment. Deliberately not
--- versioned: the student adds, replaces and removes them at will, within the
--- limits in storage.js. Code and text assignments use submissions instead.
+-- Editable working set. Replacing a file always gives it a new stored name.
 CREATE TABLE IF NOT EXISTS submission_uploads (
   id            INTEGER PRIMARY KEY AUTOINCREMENT,
   assignment_id INTEGER NOT NULL REFERENCES assignments(id),
@@ -98,6 +96,24 @@ CREATE TABLE IF NOT EXISTS submission_uploads (
   created_at    TEXT NOT NULL DEFAULT (datetime('now')),
   UNIQUE(assignment_id, student_id, original_name)
 );
+
+-- Immutable references to the uploaded bytes at hand-in time.
+CREATE TABLE IF NOT EXISTS submitted_uploads (
+  submission_id INTEGER NOT NULL REFERENCES submissions(id) ON DELETE CASCADE,
+  upload_id INTEGER NOT NULL,
+  original_name TEXT NOT NULL,
+  stored_name TEXT NOT NULL,
+  size_bytes INTEGER NOT NULL,
+  PRIMARY KEY (submission_id, upload_id)
+);
+CREATE INDEX IF NOT EXISTS submitted_uploads_name ON submitted_uploads(stored_name);
+CREATE INDEX IF NOT EXISTS submitted_uploads_id ON submitted_uploads(upload_id);
+
+CREATE VIEW IF NOT EXISTS all_student_uploads AS
+  SELECT assignment_id, student_id, stored_name FROM submission_uploads
+  UNION
+  SELECT s.assignment_id, s.student_id, f.stored_name
+  FROM submitted_uploads f JOIN submissions s ON s.id = f.submission_id;
 
 -- Files belonging to one submission version. A version is a snapshot of the
 -- whole project, so every version owns its own full set of rows.
@@ -477,7 +493,8 @@ function newSubjectKey() {
 const legacySubmissions = db
   .prepare(
     `SELECT s.id, s.code FROM submissions s
-     WHERE NOT EXISTS (SELECT 1 FROM submission_files f WHERE f.submission_id = s.id)`
+     WHERE NOT EXISTS (SELECT 1 FROM submission_files f WHERE f.submission_id = s.id)
+       AND NOT EXISTS (SELECT 1 FROM submitted_uploads f WHERE f.submission_id = s.id)`
   )
   .all();
 
@@ -496,7 +513,7 @@ if (legacySubmissions.length > 0) {
 }
 
 // Assignment kind: 'code' (Java project), 'text' (written answer, versioned
-// the same way) or 'freeform' (arbitrary attached files, not versioned).
+// the same way) or 'freeform' (attachments snapshotted at hand-in).
 // Everything that existed before multi-type support is a code assignment.
 if (!columnNames("assignments").includes("type")) {
   db.exec("ALTER TABLE assignments ADD COLUMN type TEXT NOT NULL DEFAULT 'code'");

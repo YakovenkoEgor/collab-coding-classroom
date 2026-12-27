@@ -254,10 +254,10 @@ function renderDiagramPane() {
     </div>`;
 }
 
-// Free-form assignments: attachments, no versions.
+// Free-form assignments: editable attachments and previously submitted sets.
 function renderUploadCard() {
   return `
-    <div class="card">
+    <div class="card" id="upload-card">
       <h3>Ваши файлы</h3>
       <p class="muted" style="font-size:13px">
         Можно приложить до ${MAX_STUDENT_FILES} файлов, по ${MAX_STUDENT_MB} МБ каждый.
@@ -267,9 +267,12 @@ function renderUploadCard() {
       <div id="upload-list"><p class="muted">Загрузка…</p></div>
       <div class="toolbar">
         <input type="file" id="upload-input" multiple>
-        <button id="upload-btn" disabled>Приложить</button>
+        <button class="secondary" id="upload-btn" disabled>Приложить</button>
+        <button id="upload-submit" disabled>Сдать</button>
       </div>
-      <div id="upload-message"></div>
+      <p id="upload-status" class="muted"></p>
+      <div id="upload-message" role="status"></div>
+      <div id="upload-history"></div>
     </div>`;
 }
 
@@ -627,7 +630,7 @@ async function selectAssignment(assignment) {
   activeVersion = null;
   await renderMainPanel(); // awaits the editor so loadVersions can fill it
   await Promise.all([
-    // Free-form work has no versions - its files are loaded by setupUploads();
+    // Free-form versions are loaded by setupUploads();
     // a test has none either, and loads through loadTest().
     assignmentType() === "freeform" || assignmentType() === "test"
       ? Promise.resolve()
@@ -1093,8 +1096,27 @@ function showUploadMessage(text, kind) {
 function setupUploads() {
   const input = document.getElementById("upload-input");
   const button = document.getElementById("upload-btn");
+  const submit = document.getElementById("upload-submit");
+  submit.onclick = async () => {
+    const card = document.getElementById("upload-card");
+    card.inert = true;
+    try {
+      await api(`/api/uploads/assignment/${activeAssignment.id}/submit`, {
+        method: "POST",
+        body: JSON.stringify({ fileIds: uploadedFiles.map(f => f.id) }),
+      });
+      showUploadMessage("Работа сдана.", "success");
+      await loadUploads();
+      await refreshDeadlineState();
+    } catch (err) {
+      showUploadMessage(err.message, "error");
+    } finally {
+      card.inert = false;
+    }
+  };
 
   input.onchange = () => {
+    submit.disabled = submit.dataset.ready !== "yes";
     // Warn about a blocked file before anything is sent to the server.
     const rejected = Array.from(input.files).filter((f) =>
       BLOCKED_EXTENSIONS.includes(extensionOf(f.name))
@@ -1134,6 +1156,7 @@ function setupUploads() {
 
     showUploadMessage("", null);
     button.disabled = input.files.length === 0;
+    if (input.files.length) submit.disabled = true;
   };
 
   button.onclick = uploadFiles;
@@ -1144,8 +1167,20 @@ async function loadUploads() {
   const box = document.getElementById("upload-list");
   if (!box) return;
   try {
-    const { files } = await api(`/api/uploads/assignment/${activeAssignment.id}`);
+    const { files, history } = await api(`/api/uploads/assignment/${activeAssignment.id}`);
     uploadedFiles = files;
+    const latest = history[0];
+    const unchanged = latest && files.length === latest.files.length &&
+      files.every((file, i) => file.id === latest.files[i].id);
+    const submit = document.getElementById("upload-submit");
+    submit.dataset.ready = files.length && !unchanged ? "yes" : "no";
+    submit.disabled = submit.dataset.ready !== "yes" || !!document.getElementById("upload-input").files.length;
+    document.getElementById("upload-status").textContent = unchanged
+      ? "Сдано. Чтобы сдать новую версию, измените вложения."
+      : latest ? "Изменения не сданы. Преподаватель видит последнюю сданную версию."
+      : files.length ? "Черновик. Нажмите «Сдать», чтобы отправить работу на проверку." : "";
+    document.getElementById("upload-history").innerHTML = latest
+      ? "<h3>Сданные версии</h3>" + uploadHistoryHtml(history) : "";
     if (files.length === 0) {
       box.innerHTML = '<p class="muted">Пока ничего не приложено.</p>';
       return;
@@ -1179,6 +1214,7 @@ async function uploadFiles() {
 
   button.disabled = true;
   button.textContent = "Загрузка…";
+  document.getElementById("upload-card").inert = true;
   try {
     const files = await Promise.all(
       chosen.map(
@@ -1202,13 +1238,15 @@ async function uploadFiles() {
   } catch (err) {
     showUploadMessage(err.message, "error");
   } finally {
-    button.disabled = true;
-    button.textContent = "Attach";
+    document.getElementById("upload-card").inert = false;
+    button.disabled = !input.files.length;
+    button.textContent = "Приложить";
   }
 }
 
 async function deleteUpload(file) {
   if (!confirm(`Удалить "${file.originalName}"?`)) return;
+  document.getElementById("upload-card").inert = true;
   try {
     await api(`/api/uploads/${file.id}`, { method: "DELETE" });
     showUploadMessage("", null);
@@ -1216,6 +1254,8 @@ async function deleteUpload(file) {
     await refreshDeadlineState();
   } catch (err) {
     showUploadMessage(err.message, "error");
+  } finally {
+    document.getElementById("upload-card").inert = false;
   }
 }
 
