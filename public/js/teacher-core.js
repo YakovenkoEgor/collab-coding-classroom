@@ -1312,7 +1312,6 @@ async function renderOverview() {
   // Work that is waiting to be looked at comes first: handed in, then started
   // but not handed in, then untouched - each block alphabetical by surname.
   const handInRank = (s) => {
-    if (isFreeform) return s.fileCount > 0 ? 0 : 2;
     if (isTest) {
       const state = s.test ? s.test.state : "not-started";
       return state === "submitted" ? 0 : state === "in-progress" ? 1 : 2;
@@ -1323,18 +1322,12 @@ async function renderOverview() {
   roster.sort((a, b) => handInRank(a) - handInRank(b) || byStudentName(a, b));
 
   roster.forEach((s) => {
-    // Free-form work has no versions - what a student has is a set of files.
     const testState = s.test ? s.test.state : null;
-    const handedIn = isFreeform
-      ? s.fileCount > 0
-      : isTest
-        ? testState === "submitted"
-        : !!s.status;
-    const activity = isFreeform ? s.lastUpload : s.lastActivity;
+    const activity = s.lastActivity;
     // A test's timestamps come from the database in UTC.
     const activityText = activity
       ? new Date(
-          isTest ? `${String(activity).replace(" ", "T")}Z` : activity
+          isTest || isFreeform ? `${String(activity).replace(" ", "T")}Z` : activity
         ).toLocaleString()
       : "—";
     const tr = document.createElement("tr");
@@ -1345,7 +1338,7 @@ async function renderOverview() {
       <td>${
         isFreeform
           ? s.fileCount
-            ? `${s.fileCount} file${s.fileCount > 1 ? "s" : ""}`
+            ? s.fileCount
             : "—"
           : isTest
             ? testSummaryCell(s)
@@ -1364,10 +1357,8 @@ async function renderOverview() {
               : testState === "in-progress"
                 ? '<span class="badge draft">выполняется</span>'
                 : '<span class="badge">не начат</span>'
-            : handedIn
-              ? `<span class="badge ${isFreeform ? "submitted" : s.status}">${
-                  isFreeform ? "приложено" : versionStatusLabel(s.status)
-                }</span>`
+            : s.status
+              ? `<span class="badge ${s.status}">${versionStatusLabel(s.status)}</span>`
               : '<span class="badge">не начато</span>'
       }</td>
       ${
@@ -2066,6 +2057,9 @@ function renderStudentPanel() {
                     server. -->
                <input type="number" id="grade-score" step="1" value="${currentMaxScore()}">
                <button id="save-grade-btn">Сохранить оценку</button>
+               ${activeAssignment.type === "test" && !isSurvey()
+                 ? '<button id="save-next-grade-btn" hidden>Сохранить и перейти к следующему</button>'
+                 : ""}
              </div>`
       }
     </div>
@@ -2087,7 +2081,9 @@ function renderStudentPanel() {
     };
   }
   const saveGradeBtn = document.getElementById("save-grade-btn");
-  if (saveGradeBtn) saveGradeBtn.onclick = saveGrade;
+  if (saveGradeBtn) saveGradeBtn.onclick = () => saveGrade();
+  const nextGradeBtn = document.getElementById("save-next-grade-btn");
+  if (nextGradeBtn) nextGradeBtn.onclick = () => saveGrade(true);
   // Covers the stepper arrows, the up/down keys and the scroll wheel - all of
   // them fire "input" after the value changes.
   const scoreField = document.getElementById("grade-score");
@@ -2111,14 +2107,18 @@ async function loadStudentUploads() {
   const box = document.getElementById("student-uploads");
   if (!box) return;
   try {
-    const { files } = await api(
+    const { files, history } = await api(
       `/api/uploads/assignment/${activeAssignment.id}?studentId=${activeStudent.studentId}`
     );
+    if (history.length) {
+      box.innerHTML = '<p><span class="badge submitted">сдано</span></p>' + uploadHistoryHtml(history, true);
+      return;
+    }
     if (files.length === 0) {
       box.innerHTML = '<p class="muted">Ученик пока ничего не приложил.</p>';
       return;
     }
-    box.innerHTML = files
+    box.innerHTML = '<p><span class="badge draft">черновик</span></p>' + files
       .map(
         (f) => `<div class="file-item">
             <a href="/api/uploads/${f.id}/download">${escapeHtml(f.originalName)}</a>
@@ -2634,6 +2634,8 @@ async function loadTestAttempt() {
     return;
   }
 
+  const nextGradeBtn = document.getElementById("save-next-grade-btn");
+  if (nextGradeBtn) nextGradeBtn.hidden = data.state !== "submitted" || data.testKind !== "graded";
   if (data.state === "not-started") {
     box.innerHTML = '<p class="muted">Ученик ещё не открывал тест.</p>';
     return;
@@ -2691,10 +2693,15 @@ async function loadGrade() {
       : (currentMaxScore() ?? "");
 }
 
-async function saveGrade() {
+async function saveGrade(goNext = false) {
   const input = document.getElementById("grade-score");
-  if (!input) return;
+  if (!input || input.disabled) return;
   const raw = input.value.trim();
+  if (goNext && !raw) {
+    alert("Укажите балл перед переходом к следующей работе.");
+    input.focus();
+    return;
+  }
   let score = null;
   if (raw !== "") {
     score = Number(raw);
@@ -2708,21 +2715,34 @@ async function saveGrade() {
       return;
     }
   }
+  const buttons = document.querySelectorAll(".grade-box button");
+  input.disabled = true;
+  buttons.forEach(button => button.disabled = true);
   try {
-    await api(`/api/grades/assignment/${activeAssignment.id}`, {
+    const { nextStudentId } = await api(`/api/grades/assignment/${activeAssignment.id}`, {
       method: "PUT",
       body: JSON.stringify({
         studentId: activeStudent.studentId,
         score,
+        goNext,
       }),
     });
+    if (goNext && nextStudentId) {
+      window.location.href = workPagePath(nextStudentId, activeAssignment.id, "assignment");
+      return;
+    }
     // Grading is what clears a badge, so whatever list the page shows has to
     // be redrawn.
     await loadPendingReview();
     await onDataChanged();
-    alert("Оценка сохранена");
+    alert(goNext
+      ? "Оценка сохранена. Других сданных работ по этому тесту, доступных для проверки, нет."
+      : "Оценка сохранена");
   } catch (err) {
     alert("Не удалось сохранить оценку: " + err.message);
+  } finally {
+    input.disabled = false;
+    buttons.forEach(button => button.disabled = false);
   }
 }
 
@@ -2921,7 +2941,9 @@ async function selectStudentProfile(studentId) {
             ? `<span class="badge ${r.status}">${versionStatusLabel(r.status)}</span>`
             : '<span class="badge">не начато</span>'
       }</td>
-      <td class="muted">${r.lastActivity ? new Date(r.lastActivity).toLocaleString() : "—"}</td>
+      <td class="muted">${r.lastActivity ? new Date(
+        r.type === "freeform" ? r.lastActivity.replace(" ", "T") + "Z" : r.lastActivity
+      ).toLocaleString() : "—"}</td>
       <td>${
         r.score !== null && r.score !== undefined
           ? `${r.score}${r.maxScore ? ` / ${r.maxScore}` : ""}`

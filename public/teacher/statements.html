@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<title>Java Classroom — Ведомости</title>
+<link rel="stylesheet" href="/css/style.css">
+</head>
+<body>
+  <div class="topbar">
+    <div class="brand"><span class="dot"></span> Java Classroom</div>
+    <div class="user-info">
+      <span id="whoami"></span>
+      <button class="secondary" id="logout-btn">Выйти</button>
+    </div>
+  </div>
+
+  <div id="notification-bar"></div>
+
+  <div class="layout single wide">
+    <div class="main">
+      <div class="page-head">
+        <a class="back-link" href="/teacher/dashboard">← Разделы</a>
+      </div>
+      <div id="main-content">
+        <h1 class="page-title">Ведомости</h1>
+        <form id="statement" hidden>
+          <div class="statement-columns">
+            <section class="card">
+              <h2>1. Группы</h2>
+              <div id="statement-groups"></div>
+            </section>
+            <section class="card">
+              <h2>2. Задания</h2>
+              <div id="statement-assignments"></div>
+            </section>
+          </div>
+          <section class="card">
+            <h2>3. Промежуточные итоги</h2>
+            <p class="muted">Каждый итог добавит в ведомость столбец с суммой баллов за отмеченные задания.</p>
+            <div id="subtotals"></div>
+            <button type="button" class="secondary" id="add-subtotal">+ Добавить итог</button>
+          </section>
+          <div class="button-row">
+            <button type="submit" id="download-statement">Выгрузить ведомость (CSV)</button>
+            <span class="muted" id="statement-count" aria-live="polite"></span>
+          </div>
+        </form>
+        <p id="statement-message" role="alert">Загрузка…</p>
+      </div>
+    </div>
+  </div>
+
+  <script src="/js/ui.js"></script>
+  <script src="/js/teacher-core.js"></script>
+  <script src="/js/pages/statements.js"></script>
+</body>
+</html>

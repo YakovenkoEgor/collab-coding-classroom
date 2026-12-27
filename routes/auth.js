@@ -455,7 +455,7 @@ router.delete("/users/:id", requireLogin, requireRole("teacher"), (req, res) => 
   // Files on disk are removed after the transaction commits - a failed delete
   // must not leave the database pointing at files that are already gone.
   const uploads = db
-    .prepare("SELECT stored_name AS storedName FROM submission_uploads WHERE student_id = ?")
+    .prepare("SELECT stored_name AS storedName FROM all_student_uploads WHERE student_id = ?")
     .all(student.id);
 
   const remove = db.transaction(() => {
@@ -518,8 +518,9 @@ router.get("/users/:id", requireLogin, requireRole("teacher"), (req, res) => {
               r.max_score AS maxScore,
               CASE WHEN r.deadline IS NOT NULL OR r.max_score IS NOT NULL
                    THEN 1 ELSE 0 END AS isActive,
-              s.version_number AS latestVersion, s.status,
-              s.created_at AS lastActivity,
+              s.version_number AS latestVersion,
+              COALESCE(s.status, CASE WHEN up.lastUpload IS NOT NULL THEN 'draft' END) AS status,
+              COALESCE(s.created_at, up.lastUpload) AS lastActivity,
               g.score, g.feedback,
               a.type,
               -- Has the student actually handed anything in for this one?
@@ -537,6 +538,10 @@ router.get("/users/:id", requireLogin, requireRole("teacher"), (req, res) => {
               END AS hasSubmitted
        FROM assignments a
        ${rules.RULE_JOIN_FOR_STUDENT}
+       LEFT JOIN (
+         SELECT assignment_id, MAX(created_at) AS lastUpload
+         FROM submission_uploads WHERE student_id = ? GROUP BY assignment_id
+       ) up ON up.assignment_id = a.id
        LEFT JOIN submissions s
          ON s.assignment_id = a.id
         AND s.id = (
@@ -546,9 +551,10 @@ router.get("/users/:id", requireLogin, requireRole("teacher"), (req, res) => {
        LEFT JOIN grades g ON g.assignment_id = a.id AND g.student_id = ?
        ORDER BY a.created_at DESC`
     )
-    // hasSubmitted (two branches), the group-rule join, the latest-submission
+    // hasSubmitted (two branches), the group-rule join, uploads, the latest-submission
     // sub-query and the grade join - all the same student.
     .all(
+      req.params.id,
       req.params.id,
       req.params.id,
       req.params.id,

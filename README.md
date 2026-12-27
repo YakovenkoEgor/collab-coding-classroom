@@ -132,7 +132,7 @@ student can be bookmarked, shared, and opened in a second tab:
 
 | Path | What it is |
 | --- | --- |
-| `/teacher/dashboard` | where logging in lands: the four sections, the CSV downloads, and the two buttons that run `backup-db.js` and `export-progsnap2.js` on the server |
+| `/teacher/dashboard` | where logging in lands: the five sections, the CSV downloads, and the two buttons that run `backup-db.js` and `export-progsnap2.js` on the server |
 | `/assignments` | assignments as tiles - title, type, when it was created, how much of it is waiting to be marked |
 | `/assignments?id=N` | one assignment: the roster, reviewing a student's work, the mark, the discussion, editing and deleting |
 | `/assignments/new` | the creation form |
@@ -140,10 +140,12 @@ student can be bookmarked, shared, and opened in a second tab:
 | `/students?id=N` | one student: everything they have done, with a row per assignment |
 | `/students?id=N&edit=1` | their details: surname, name, login, group, e-mail, and a new password when one is wanted |
 | `/students/new` | adding one student, or importing a class from CSV |
+| `/statements` | select groups and assignments and add named subtotal columns before downloading grades as CSV |
 | `/notifications` | announcements as tiles |
 | `/notifications?id=N` | editing or deleting one |
 | `/notifications/new` | writing one |
 | `/mirror` | the files the sandbox can download (see *The file mirror* below) |
+| `/materials`, `/materials/new`, `/materials?id=N` | list, create and edit lecture notes and downloadable course files |
 | `/student-assignment-work?student=S&assignment=A` | one student's work on one assignment: versions, the code, the mark, the discussion. Reached from the assignment's roster and from the student's own list, and `from` only decides where the back link goes |
 
 A student-and-assignment pair has no id of its own in the database - a student
@@ -156,9 +158,13 @@ halves rather than inventing a composite id to decode.
 | Path | What it is |
 | --- | --- |
 | `/student/dashboard` | where logging in lands: their own details, and a row per assignment - type, deadline, status, handed in on time or late, and the mark |
+| `/student/materials` | all course materials, newest first. Groups indicate the intended audience. Every student can read and download every entry. |
 | `/student/work?id=N` | one assignment: the editor (or the answer box, the attachments, or the test), its versions, the mark and the discussion |
 
-The sidebar - assignments and announcements - is on both, unchanged.
+The sidebar links to assignments, course materials and announcements.
+Only a topic is required for a material. An empty group selection means all groups.
+Attachments share the handout storage and backup in `uploads/` (10 files of
+up to 10 MiB each, up to 44 MiB of new files per save).
 `public/js/student-core.js` holds the working screen and everything around it;
 `public/js/pages/student-dashboard.js` and `student-work.js` only choose what
 to show. Whether a hand-in counts as on time is decided by the *last* submitted
@@ -367,7 +373,7 @@ through `assignmentRules.js`.
 
 ### As the teacher
 
-1. Log in - this lands on `/teacher/dashboard`, the four sections. Open
+1. Log in - this lands on `/teacher/dashboard`, the five sections. Open
    **Задания** and click **+ Новое задание**: a title, a description, and
    optional starter code. The table *Сроки и баллы по группам* is what
    actually hands the assignment out - a group left blank there does not get
@@ -379,7 +385,12 @@ through `assignmentRules.js`.
 3. Click an assignment to see every student's latest submission status.
 4. Click a student's row to see their full version history, view any
    version's code and output, leave a grade, and hold a discussion thread.
-5. **Tests**: pick the *Test* type when creating an assignment. Two kinds —
+5. **Ведомости** opens from the dashboard or roster. All groups and assignments
+   are selected initially, including ungrouped students and archived assignments.
+   Surveys are excluded. Each optional subtotal adds a column on the right,
+   summing only recorded marks. No marks leaves a blank cell, a recorded zero
+   counts as zero. The original full CSV remains available at `/api/grades/export.csv`.
+6. **Tests**: pick the *Test* type when creating an assignment. Two kinds —
    a graded test, where choice questions carry correct answers (an open
    question may carry one too, and goes to you for marking when it does
    not), and a survey, which has no right answers and is never scored. Set
@@ -390,11 +401,11 @@ through `assignmentRules.js`.
    set for the assignment. Once a student has started, the questions are
    frozen; the dates, the time limit and the maximum can still change.
    Surveys never appear in the gradebook export.
-6. **Уведомления**: write a class-wide announcement and
+7. **Уведомления**: write a class-wide announcement and
    say how long it stays up. Every student sees it as a banner above the
    working area until then; expired ones stay in your list so you can see
    what was announced.
-7. **Файлы по сети**: upload the text files a program should
+8. **Файлы по сети**: upload the text files a program should
    be able to download, and hand out the URLs it prints next to each one
    (`http://files.local/<name>`). Then tick **Разрешить скачивание файлов
    по сети** on the assignment itself — that switch, and nothing else, is
@@ -418,17 +429,21 @@ through `assignmentRules.js`.
    back into the tree when the run ends — including a serialised object,
    which shows up as a binary file you can download but not edit — and is
    saved with the version, so the next run can read it back.
-6. A **test** is always listed, but can only be solved between the time it
+6. For a **free-form assignment**, attach files with **Приложить**, then click
+   **Сдать**. Only this second step records a submission and its time. Existing
+   attachments from before the update remain available as drafts. Replacing
+   or deleting a working file leaves all submitted versions intact.
+7. A **test** is always listed, but can only be solved between the time it
    opens and its deadline — outside that window it says so and the
    questions stay hidden. Inside it, one button opens the questions and
    starts the clock. Answers are saved as you give them, so when the time
    runs out everything recorded is handed in automatically. One attempt
    each.
-7. Announcements from the teacher appear as banners above the working
+8. Announcements from the teacher appear as banners above the working
    area. Closing one hides it for the rest of your session; the
    **Уведомления** list in the sidebar still holds everything active,
    and clicking an entry brings its banner back.
-8. Use the discussion box to ask questions. Whichever version is currently
+9. Use the discussion box to ask questions. Whichever version is currently
    loaded in your editor gets linked to your next message automatically,
    so your teacher can jump straight to the code you're asking about.
 
@@ -656,6 +671,7 @@ java-classroom/
 ├── routes/
 │   ├── auth.js              # Login, logout, user management
 │   ├── assignments.js       # Create/list assignments
+│   ├── materials.js         # Lecture notes, audience groups and downloadable files
 │   ├── submissions.js       # Run code, save versions
 │   ├── discussions.js       # Discussion threads + messages
 │   ├── notifications.js     # Class-wide announcements

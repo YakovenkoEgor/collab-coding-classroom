@@ -1,14 +1,13 @@
 // Student attachments on free-form assignments.
 //
-// Unlike code and text work, these are not versioned: a student adds, replaces
-// and removes files freely within the limits in storage.js. There is nothing
-// to "submit" - the files that are attached are the submission.
+// The working set is editable. Each explicit hand-in snapshots its file references.
 
 const express = require("express");
 const db = require("../db/database");
 const { requireLogin, requireRole } = require("../middleware/auth");
 const storage = require("../storage");
 const rules = require("../assignmentRules");
+const progsnap = require("../progsnap");
 
 const router = express.Router();
 
@@ -26,9 +25,33 @@ function uploadsFor(assignmentId, studentId) {
               created_at AS createdAt
        FROM submission_uploads
        WHERE assignment_id = ? AND student_id = ?
-       ORDER BY created_at`
+       ORDER BY id`
     )
     .all(assignmentId, studentId);
+}
+
+function historyFor(assignmentId, studentId) {
+  const rows = db.prepare(`SELECT s.id, s.version_number, s.created_at,
+      f.upload_id, f.original_name, f.size_bytes
+    FROM submissions s JOIN submitted_uploads f ON f.submission_id = s.id
+    WHERE s.assignment_id = ? AND s.student_id = ?
+    ORDER BY s.version_number DESC, f.upload_id`).all(assignmentId, studentId);
+  const versions = new Map();
+  for (const row of rows) {
+    if (!versions.has(row.id)) versions.set(row.id, {
+      version: row.version_number, submittedAt: row.created_at, files: [],
+    });
+    versions.get(row.id).files.push({
+      id: row.upload_id, originalName: row.original_name, size: row.size_bytes,
+    });
+  }
+  return [...versions.values()];
+}
+
+function discardIfUnsubmitted(name) {
+  if (!db.prepare("SELECT 1 FROM submitted_uploads WHERE stored_name = ?").get(name)) {
+    storage.removeFile(name);
+  }
 }
 
 function requireFreeform(assignmentId) {
@@ -54,7 +77,58 @@ router.get("/limits", requireLogin, (req, res) => {
 router.get("/assignment/:assignmentId", requireLogin, (req, res) => {
   const studentId = resolveStudentId(req);
   if (!studentId) return res.status(400).json({ error: "Не указан ученик" });
-  res.json({ files: uploadsFor(req.params.assignmentId, studentId) });
+  const history = historyFor(req.params.assignmentId, studentId);
+  const files = req.session.user.role === "teacher" && history.length
+    ? history[0].files : uploadsFor(req.params.assignmentId, studentId);
+  res.json({ files, history });
+});
+
+router.post("/assignment/:assignmentId/submit", requireLogin, requireRole("student"), (req, res) => {
+  const check = requireFreeform(req.params.assignmentId);
+  if (check.error) return res.status(check.status).json({ error: check.error });
+  const { id: assignmentId, archived } = check.assignment;
+  const studentId = req.session.user.id;
+  if (archived || !rules.isActiveFor(assignmentId, studentId)) {
+    return res.status(409).json({ error: "Задание недоступно для сдачи" });
+  }
+
+  const submit = db.transaction(() => {
+    const files = uploadsFor(assignmentId, studentId);
+    if (!files.length) return { error: "Сначала приложите хотя бы один файл" };
+    const ids = files.map(f => f.id);
+    const expected = req.body.fileIds;
+    if (!Array.isArray(expected) || expected.length !== ids.length ||
+        !ids.every((id, i) => expected[i] === id)) {
+      return { error: "Список файлов изменился. Обновите страницу и проверьте вложения." };
+    }
+    const latest = db.prepare(`SELECT id, version_number FROM submissions
+      WHERE assignment_id = ? AND student_id = ? ORDER BY version_number DESC LIMIT 1`)
+      .get(assignmentId, studentId);
+    if (latest) {
+      const previous = db.prepare("SELECT upload_id FROM submitted_uploads WHERE submission_id = ? ORDER BY upload_id")
+        .all(latest.id);
+      if (previous.length === ids.length && previous.every((f, i) => f.upload_id === ids[i])) {
+        return { error: "Эти файлы уже сданы" };
+      }
+    }
+    const versionNumber = latest ? latest.version_number + 1 : 1;
+    const submissionId = db.prepare(`INSERT INTO submissions
+      (assignment_id, student_id, version_number, code, status, created_at)
+      VALUES (?, ?, ?, '', 'submitted', strftime('%Y-%m-%d %H:%M:%f','now'))`)
+      .run(assignmentId, studentId, versionNumber).lastInsertRowid;
+    db.prepare(`INSERT INTO submitted_uploads
+      (submission_id, upload_id, original_name, stored_name, size_bytes)
+      SELECT ?, id, original_name, stored_name, size_bytes FROM submission_uploads
+      WHERE assignment_id = ? AND student_id = ?`).run(submissionId, assignmentId, studentId);
+    return { submissionId, versionNumber };
+  });
+  const result = submit.immediate();
+  if (result.error) return res.status(409).json(result);
+  progsnap.logEvent({
+    eventType: progsnap.EventType.SUBMIT, subjectId: studentId, sessionId: req.sessionID,
+    assignmentId, submissionId: result.submissionId, attempt: result.versionNumber,
+  });
+  res.json(result);
 });
 
 // Attach files. Existing files with the same name are replaced.
@@ -90,7 +164,7 @@ router.post(
 
     if (keptCount + incoming.length > storage.MAX_STUDENT_FILES) {
       return res.status(400).json({
-        error: `You can attach at most ${storage.MAX_STUDENT_FILES} files (you already have ${existing.length}).`,
+        error: `Можно приложить не больше ${storage.MAX_STUDENT_FILES} файлов. Уже приложено: ${existing.length}.`,
       });
     }
 
@@ -135,7 +209,7 @@ router.post(
       });
 
       save();
-      replaced.forEach((name) => storage.removeFile(name));
+      replaced.forEach(discardIfUnsubmitted);
       res.json({ files: uploadsFor(assignmentId, studentId) });
     } catch (err) {
       stored.forEach((f) => storage.removeFile(f.storedName));
@@ -156,14 +230,17 @@ router.delete("/:id", requireLogin, requireRole("student"), (req, res) => {
   }
 
   db.prepare("DELETE FROM submission_uploads WHERE id = ?").run(file.id);
-  storage.removeFile(file.stored_name);
+  discardIfUnsubmitted(file.stored_name);
   res.json({ files: uploadsFor(file.assignment_id, file.student_id) });
 });
 
 router.get("/:id/download", requireLogin, (req, res) => {
   const file = db
-    .prepare("SELECT * FROM submission_uploads WHERE id = ?")
-    .get(req.params.id);
+    .prepare(`SELECT student_id, original_name, stored_name FROM submission_uploads WHERE id = ?
+      UNION ALL
+      SELECT s.student_id, f.original_name, f.stored_name FROM submitted_uploads f
+      JOIN submissions s ON s.id = f.submission_id WHERE f.upload_id = ? LIMIT 1`)
+    .get(req.params.id, req.params.id);
   if (!file) return res.status(404).json({ error: "Файл не найден" });
 
   if (
