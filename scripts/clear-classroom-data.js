@@ -34,6 +34,8 @@ const storage = require("../storage");
 const counts = {
   students: db.prepare("SELECT COUNT(*) c FROM users WHERE role = 'student'").get().c,
   assignments: db.prepare("SELECT COUNT(*) c FROM assignments").get().c,
+  materials: db.prepare("SELECT COUNT(*) c FROM materials").get().c,
+  material_files: db.prepare("SELECT COUNT(*) c FROM material_files").get().c,
   submissions: db.prepare("SELECT COUNT(*) c FROM submissions").get().c,
   submission_files: db.prepare("SELECT COUNT(*) c FROM submission_files").get().c,
   discussions: db.prepare("SELECT COUNT(*) c FROM discussions").get().c,
@@ -80,7 +82,9 @@ const storedNames = db
   .prepare(
     `SELECT stored_name FROM assignment_files
      UNION ALL
-     SELECT stored_name FROM submission_uploads`
+     SELECT stored_name FROM material_files
+     UNION ALL
+     SELECT stored_name FROM all_student_uploads`
   )
   .all();
 
@@ -98,6 +102,7 @@ const wipe = db.transaction(() => {
   db.prepare("DELETE FROM submissions").run();
   db.prepare("DELETE FROM grades").run();
   db.prepare("DELETE FROM assignment_files").run();
+  db.prepare("DELETE FROM materials").run();
   db.prepare("DELETE FROM assignment_starter_files").run();
   db.prepare("DELETE FROM assignment_reference_files").run();
   db.prepare("DELETE FROM assignment_checks").run();
@@ -148,6 +153,8 @@ console.log("Remaining:");
 for (const table of [
   "users",
   "assignments",
+  "materials",
+  "material_files",
   "submissions",
   "submission_files",
   "discussions",

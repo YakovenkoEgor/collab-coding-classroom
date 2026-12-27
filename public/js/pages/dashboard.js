@@ -2,7 +2,7 @@
 // command-line scripts only.
 
 // A one-line summary under each tile, so the page says something about the
-// course rather than just offering four links. A failure here is silent: the
+// course rather than just offering links. A failure here is silent: the
 // links work regardless of whether the counts arrived.
 async function loadTileCounts() {
   const pendingTotal = Object.values(pendingReview.byAssignment || {}).reduce(
@@ -31,6 +31,14 @@ async function loadTileCounts() {
           (groups.size > 0
             ? `, ${groups.size} ${plural(groups.size, "группа", "группы", "групп")}`
             : "");
+  } catch {
+    /* ignored */
+  }
+
+  try {
+    const { count } = await api("/api/materials/count");
+    document.getElementById("nav-materials-note").textContent =
+      count ? `${count} ${plural(count, "материал", "материала", "материалов")}` : "пока ни одного";
   } catch {
     /* ignored */
   }
