@@ -573,6 +573,9 @@ function readCheckSpec(body, assignmentType) {
   if (!checker || !checker.APPLIES_TO.includes(assignmentType)) {
     throw new SandboxError(`Неизвестная проверка «${checkerId}»`);
   }
+  if (assignmentType === "code" && given.enabled !== false && !given.references?.length) {
+    throw new SandboxError("Добавьте хотя бы один тест для проверки вывода");
+  }
 
   try {
     return {
@@ -769,6 +772,7 @@ router.put("/:id", requireLogin, requireRole("teacher"), (req, res) => {
   try {
     assignmentType = req.body.type === undefined ? assignment.type : normalizeType(req.body.type);
     check = readCheckSpec(req.body, assignmentType);
+    if (assignmentType !== assignment.type && check === undefined) check = null;
     // Leaving groupRules out of the request keeps the current exceptions;
     // sending an empty list clears them.
     groupRules =

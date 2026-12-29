@@ -55,6 +55,7 @@ input, textarea, select {
   padding: 8px 10px;
   font-size: 14px;
 }
+textarea { resize: vertical; max-width: 100%; min-width: 0; }
 input:focus, textarea:focus, select:focus {
   outline: 2px solid var(--accent-dim);
   border-color: var(--accent);
@@ -288,6 +289,56 @@ input:focus, textarea:focus, select:focus {
 .form-row { margin-bottom: 12px; }
 .form-row label { display: block; font-size: 12px; color: var(--text-dim); margin-bottom: 4px; }
 .form-row input, .form-row textarea { width: 100%; }
+
+.assignment-form [hidden] { display: none; }
+.assignment-form > .form-row { margin: 18px 0; }
+.assignment-heading {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 14px 0 7px;
+}
+.assignment-heading h3,
+.assignment-heading h3 label {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--text);
+  text-transform: none;
+  letter-spacing: normal;
+}
+.assignment-form .checkbox-label,
+.assignment-form .inline-label { font-size: 14px; color: var(--text); }
+.assignment-help { display: inline-flex; }
+.assignment-help button {
+  width: 19px;
+  height: 19px;
+  border: 1px solid currentColor;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text-dim);
+  padding: 0;
+  font-size: 12px;
+  line-height: 1;
+}
+.assignment-help button:is(:hover, :focus) { color: var(--accent); }
+.assignment-tip {
+  position: absolute;
+  z-index: 20;
+  top: calc(100% - 3px);
+  left: 0;
+  width: min(390px, 100%);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-panel-raised);
+  color: var(--text);
+  box-shadow: 0 6px 20px #0005;
+  padding: 10px 12px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.assignment-tip.above { top: auto; bottom: calc(100% - 3px); }
 
 table { width: 100%; border-collapse: collapse; font-size: 13px; }
 th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); }
@@ -631,6 +682,10 @@ h3 { font-size: 14px; margin: 0 0 10px 0; color: var(--text-dim); text-transform
 .roster td.mono { font-family: var(--font-mono); font-size: 13px; }
 .roster .roster-actions { white-space: nowrap; text-align: right; }
 .roster .roster-actions button { margin: 0 0 0 4px; }
+.assignment-table { overflow-x: auto; }
+.assignment-table td:first-child { width: 45%; min-width: 180px; overflow-wrap: anywhere; }
+.assignment-table [data-filter="created"] { min-width: 110px; }
+.assignment-table .has-pending { color: var(--accent); font-weight: 600; }
 button.small { padding: 4px 10px; font-size: 12px; }
 
 /* --- Per-group deadlines and maximum scores --- */

@@ -228,7 +228,7 @@ function renderWorkCard() {
       }
     </div>
 
-    ${isDiagram ? renderStudentCheckCard() : ""}
+    ${!isText ? renderStudentCheckCard() : ""}
 
     <div class="card">
       <h3>История версий</h3>
@@ -731,8 +731,6 @@ async function renderMainPanel() {
     // there is no program to run either, hence no console and no entry point.
     await setupEditor();
     document.getElementById("render-btn").onclick = renderCurrentDiagram;
-    wireStudentCheck();
-    await loadStudentCheck();
   } else if (type === "code") {
     await setupEditor();
     document.getElementById("new-file-btn").onclick = addFile;
@@ -760,6 +758,9 @@ async function renderMainPanel() {
     setupUploads();
   }
 
+  if (type === "diagram" || type === "code") {
+    wireStudentCheck();
+  }
   if (type !== "freeform" && type !== "test") {
     // Saving and handing in work the same way for code, text and diagrams.
     document.getElementById("save-draft-btn").onclick = () => saveVersion("draft");
@@ -791,7 +792,7 @@ function renderStudentCheckCard() {
       </div>
       <div class="check-report" id="check-report">
         <p class="muted">
-          Нажмите «Проверить», чтобы сравнить диаграмму с условием задания.
+          Нажмите «Проверить», чтобы проверить текущую работу без сохранения версии.
         </p>
       </div>
     </div>`;
@@ -805,6 +806,7 @@ function wireStudentCheck() {
 
 async function runStudentCheck() {
   const button = document.getElementById("check-run-btn");
+  const versionId = activeVersion?.id;
   const file = currentFile();
   if (!file) return;
 
@@ -817,13 +819,14 @@ async function runStudentCheck() {
       method: "POST",
       body: JSON.stringify({
         assignmentId: activeAssignment.id,
-        filename: file.filename,
-        source: file.content,
+        ...(assignmentType() === "code"
+          ? { files: projectFiles, entry: entryFile() }
+          : { filename: file.filename, source: file.content }),
       }),
     });
-    showStudentCheck(run);
+    if (activeVersion?.id === versionId) showStudentCheck(run);
   } catch (err) {
-    showStudentCheck({ verdict: "error", error: err.message });
+    if (activeVersion?.id === versionId) showStudentCheck({ verdict: "error", error: err.message });
   } finally {
     button.disabled = false;
     button.textContent = label;
@@ -834,16 +837,25 @@ async function runStudentCheck() {
 async function loadStudentCheck() {
   const card = document.getElementById("check-card");
   if (!card) return;
+  const versionId = activeVersion?.id;
   try {
     const { configured, run } = await api(
-      `/api/checks/runs/latest?assignmentId=${activeAssignment.id}`
+      versionId ? `/api/checks/runs/submission/${versionId}`
+        : `/api/checks/runs/latest?assignmentId=${activeAssignment.id}`
     );
+    if (activeVersion?.id !== versionId) return;
     if (!configured) {
       card.hidden = true;
       return;
     }
     card.hidden = false;
     if (run) showStudentCheck(run);
+    else {
+      document.getElementById("check-verdict").textContent = "";
+      document.getElementById("check-meta").textContent = "";
+      document.getElementById("check-report").textContent =
+        "Нажмите «Проверить», чтобы проверить текущую работу без сохранения версии.";
+    }
   } catch {
     card.hidden = true;
   }
@@ -2004,6 +2016,7 @@ async function loadVersions() {
   const list = document.getElementById("version-list");
   if (!list) return;
   applyEditMode();
+  await loadStudentCheck();
   if (versions.length === 0) {
     list.innerHTML = '<p class="muted">Сохранённых версий пока нет.</p>';
     return;

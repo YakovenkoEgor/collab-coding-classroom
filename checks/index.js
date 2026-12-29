@@ -17,7 +17,7 @@ const plantuml = require("../plantuml");
 const { Limiter, QueueFullError } = require("../queue");
 const umlClass = require("./umlClass");
 
-const CHECKERS = [umlClass];
+const CHECKERS = [umlClass, require("./javaOutput")];
 
 // Вердикты, одинаковые для всех проверок. "error" - не вердикт работы, а
 // сообщение о том, что проверку выполнить не удалось.
@@ -317,6 +317,7 @@ async function runCheck({
       config,
       references,
       source,
+      files,
       filename,
       assignment,
     });

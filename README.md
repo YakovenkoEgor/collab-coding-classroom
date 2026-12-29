@@ -133,7 +133,8 @@ student can be bookmarked, shared, and opened in a second tab:
 | Path | What it is |
 | --- | --- |
 | `/teacher/dashboard` | where logging in lands: the five sections, the CSV downloads, and the two buttons that run `backup-db.js` and `export-progsnap2.js` on the server |
-| `/assignments` | assignments as tiles - title, type, when it was created, how much of it is waiting to be marked |
+| `/assignments` | sortable, filterable table of titles, types, creation dates and pending counts, with edit and delete actions |
+| `/assignments?id=N&edit=1` | edit an assignment directly from the list |
 | `/assignments?id=N` | one assignment: the roster, reviewing a student's work, the mark, the discussion, editing and deleting |
 | `/assignments/new` | the creation form |
 | `/students` | the roster as a list - surname, name, login, group - with a filter per column, sortable headings, and Изменить / × on every row |
@@ -227,6 +228,29 @@ Environment variables: `PLANTUML_IMAGE`, `PLANTUML_ARGS`, `PLANTUML_TIMEOUT_MS`
 `PLANTUML_MAX_SOURCE_CHARS`, `PLANTUML_MAX_SVG_CHARS`.
 
 ## Automatic checking
+
+### Java output tests
+
+For **Код**, enable **Сравнивать вывод программы с эталонным** in the assignment
+form. Add cases manually, load UTF-8 files into individual fields, or select
+matching pairs together (e.g. `01.in`, `01.out`, `02.in`, `02.out`). Each case
+has standard input and expected standard output. Either can be empty. The
+limit is 20 cases and 64 KiB per field. Disabling checks retains the cases.
+
+**Проверить** tests the current project. Submission runs the suite in addition
+to the normal Java run. Drafts do not trigger it. Teachers can rerun saved
+versions. Tests compile the full project once per suite and use a separate
+Docker run with fresh project data for each input. A mismatch allows the
+next case to run. Compilation, runtime errors and timeouts stop the suite.
+Output comparison preserves spaces and blank lines, normalizes CRLF/CR to LF
+and ignores one final newline. Only stdout counts.
+
+Teachers see each input, expected and actual output, and diagnostics. Students
+see case numbers and outcomes. Results do not set grades. The checker uses
+`checks/javaOutput.js`, the shared check tables and the existing Java sandbox.
+Run `node --test tests/java-output.test.js` for comparison tests without Docker.
+
+### UML diagrams
 
 A diagram assignment can carry **reference solutions** and be checked against
 them automatically. The verdict is one of three - `accepted`, `rejected`,
@@ -598,10 +622,8 @@ resetting if the data matters.
 
 ## Known limitations / things to improve next
 
-- **Code assignments are still marked by hand** — automatic checking exists
-  only for diagrams so far. The layer it runs on (`checks/`) was written to
-  take another checker without changing the tables, the routes or the screens,
-  so running tests against submitted Java is a new module there, not a rebuild.
+- **Java checks compare console output only.** Generated files and interactive
+  dialogues are outside the current comparison.
 - **The diagram checker is not calibrated yet** — the thresholds are the ones
   its specification suggests, not ones fitted to real work. Two things the
   specification asks for are deliberately left for later: a second,
@@ -645,7 +667,7 @@ resetting if the data matters.
   filtering, no kernel-level namespace sandboxing beyond what Docker
   itself provides). If you ever open this up beyond your own students,
   revisit this.
-- **One submission = two container starts** — compile and run are
+- **An ordinary Java run uses two containers** — compile and run are
   separate `docker run` calls, so there's a small fixed overhead per
   submission (typically well under a second once the image is cached).
   For a classroom's request volume this is a non-issue.

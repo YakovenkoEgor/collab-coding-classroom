@@ -137,6 +137,9 @@ function runDocker(args, stdin, containerName) {
 
     const killTimer = setTimeout(stopEverything, NODE_TIMEOUT_MS);
 
+    child.stdin.on("error", () => {}); // A process may exit before reading all its input.
+    child.stdout.setEncoding("utf8");
+    child.stderr.setEncoding("utf8");
     child.stdout.on("data", (d) => {
       stdout += d.toString();
       // Guard against runaway output filling memory
@@ -300,7 +303,7 @@ function validateProject(files, entryFilename) {
 // Turns a failed compile into the result shape the app shows, or null when
 // compilation succeeded.
 function compileFailure(compileResult) {
-  if (compileResult.exitCode === -1 || isDockerUnavailable(compileResult.stderr)) {
+  if (compileResult.exitCode === 125 || compileResult.exitCode === -1 || isDockerUnavailable(compileResult.stderr)) {
     return {
       stdout: "",
       stderr:
@@ -362,7 +365,6 @@ async function runJavaProject(files, entryFilename, stdin = "", options = {}) {
 function prepareProjectDirs(files) {
   const codeDir = makeTempDir("javasandbox-src-");
   const outDir = makeTempDir("javasandbox-out-");
-  const workDir = makeTempDir("javasandbox-work-", WORK_BASE);
 
   fs.chmodSync(codeDir, 0o755);
   for (const file of files.filter((f) => projectFiles.isJavaFile(f.filename))) {
@@ -374,6 +376,11 @@ function prepareProjectDirs(files) {
   // has to be writable by them too.
   fs.chmodSync(outDir, 0o777);
 
+  return { codeDir, outDir, workDir: prepareWorkDir(files) };
+}
+
+function prepareWorkDir(files) {
+  const workDir = makeTempDir("javasandbox-work-", WORK_BASE);
   // The program's working directory. The data files of the project start here,
   // and the program may read them, rewrite them and create new ones - which is
   // the whole point of mounting it read-write. 0666 on the files, not 0644:
@@ -385,7 +392,7 @@ function prepareProjectDirs(files) {
     fs.chmodSync(target, 0o666);
   }
 
-  return { codeDir, outDir, workDir };
+  return workDir;
 }
 
 // What the program left in its working directory, in the shape the editor
@@ -553,6 +560,92 @@ function buildRunArgs(
   ];
 }
 
+async function executeCompiled(outDir, workDir, entry, stdin, network, collectFiles) {
+  // ---- Step 2: run ----
+  const runName = `jc-run-${crypto.randomBytes(8).toString("hex")}`;
+  const runArgs = buildRunArgs(outDir, workDir, entry, runName, TIME_LIMIT_SECONDS, {
+    network,
+  });
+
+  const runResult = await runDocker(runArgs, stdin, runName);
+
+  if (runResult.exitCode === -1 || runResult.exitCode === 125 || isDockerUnavailable(runResult.stderr)) {
+    return {
+      stdout: "",
+      stderr:
+        runResult.exitCode === -1
+          ? runResult.stderr
+          : "Песочница недоступна: на сервере не запущен Docker. Сообщите преподавателю.",
+      compileOutput: "",
+      status: "Sandbox Error",
+    };
+  }
+
+  // Files the program wrote - collected even when it crashed or ran out of
+  // time, because a half-written file is often exactly what explains why.
+  const work = collectFiles ? readWorkDir(workDir) : {};
+
+  if (runResult.timedOut) {
+    return {
+      stdout: runResult.stdout,
+      stderr: "Превышено время выполнения.",
+      compileOutput: "",
+      status: "Time Limit Exceeded",
+      ...work,
+    };
+  }
+
+  if (runResult.exitCode !== 0) {
+    return {
+      stdout: runResult.stdout,
+      stderr: runResult.stderr || `Программа завершилась с кодом ${runResult.exitCode}`,
+      compileOutput: "",
+      status: "Runtime Error",
+      ...work,
+    };
+  }
+
+  return {
+    stdout: runResult.stdout,
+    stderr: runResult.stderr,
+    compileOutput: "",
+    status: "Accepted",
+    ...work,
+  };
+}
+
+// Compile once, then mount the same read-only classes and a fresh working
+// directory per case. Only stdin crosses into the sandbox, never the answers.
+async function runJavaTests(files, filename, inputs, options = {}) {
+  const entry = validateProject(files, filename);
+  const network = await resolveNetwork(options);
+  return limiter.run(async () => {
+    const { codeDir, outDir, workDir } = prepareProjectDirs(files);
+    try {
+      const name = `jc-build-${crypto.randomBytes(8).toString("hex")}`;
+      const args = buildCompileArgs(codeDir, outDir, files, name);
+      const failure = compileFailure(await runDocker(args, undefined, name));
+      if (failure) return [failure];
+      const results = [];
+      for (const input of inputs) {
+        const dir = results.length ? prepareWorkDir(files) : workDir;
+        try {
+          const result = await executeCompiled(outDir, dir, entry, input, network, false);
+          results.push(result);
+          if (result.status !== "Accepted") break;
+        } finally {
+          if (dir !== workDir) cleanupDir(dir);
+        }
+      }
+      return results;
+    } finally {
+      cleanupDir(codeDir);
+      cleanupDir(outDir);
+      cleanupDir(workDir);
+    }
+  });
+}
+
 async function runProjectInSlot(files, entry, stdin, network = "none") {
   const { codeDir, outDir, workDir } = prepareProjectDirs(files);
 
@@ -566,57 +659,7 @@ async function runProjectInSlot(files, entry, stdin, network = "none") {
     const failure = compileFailure(compileResult);
     if (failure) return failure;
 
-    // ---- Step 2: run ----
-    const runName = `jc-run-${crypto.randomBytes(8).toString("hex")}`;
-    const runArgs = buildRunArgs(outDir, workDir, entry, runName, TIME_LIMIT_SECONDS, {
-      network,
-    });
-
-    const runResult = await runDocker(runArgs, stdin, runName);
-
-    if (runResult.exitCode === -1 || isDockerUnavailable(runResult.stderr)) {
-      return {
-        stdout: "",
-        stderr:
-          runResult.exitCode === -1
-            ? runResult.stderr
-            : "Песочница недоступна: на сервере не запущен Docker. Сообщите преподавателю.",
-        compileOutput: "",
-        status: "Sandbox Error",
-      };
-    }
-
-    // Files the program wrote - collected even when it crashed or ran out of
-    // time, because a half-written file is often exactly what explains why.
-    const work = readWorkDir(workDir);
-
-    if (runResult.timedOut) {
-      return {
-        stdout: runResult.stdout,
-        stderr: "Превышено время выполнения.",
-        compileOutput: "",
-        status: "Time Limit Exceeded",
-        ...work,
-      };
-    }
-
-    if (runResult.exitCode !== 0) {
-      return {
-        stdout: runResult.stdout,
-        stderr: runResult.stderr || `Программа завершилась с кодом ${runResult.exitCode}`,
-        compileOutput: "",
-        status: "Runtime Error",
-        ...work,
-      };
-    }
-
-    return {
-      stdout: runResult.stdout,
-      stderr: runResult.stderr,
-      compileOutput: "",
-      status: "Accepted",
-      ...work,
-    };
+    return await executeCompiled(outDir, workDir, entry, stdin, network, true);
   } finally {
     cleanupDir(codeDir);
     cleanupDir(outDir);
@@ -819,6 +862,7 @@ async function runJavaCode(sourceCode, stdin = "") {
 
 module.exports = {
   runJavaProject,
+  runJavaTests,
   runJavaCode,
   startInteractiveRun,
   SandboxError,

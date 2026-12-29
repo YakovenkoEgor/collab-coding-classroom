@@ -14,6 +14,8 @@ const db = require("../db/database");
 const { requireLogin, requireRole } = require("../middleware/auth");
 const checks = require("../checks");
 const rules = require("../assignmentRules");
+const readProject = require("../readProject");
+const { validateProject, SandboxError } = require("../sandbox");
 
 const router = express.Router();
 
@@ -92,14 +94,14 @@ router.get(
 
       const settings = checks.settingsFor(assignment.id);
       const references =
-        req.query.render === "1"
+        assignment.type === "diagram" && req.query.render === "1"
           ? await checks.renderReferences(assignment.id)
           : checks.referencesFor(assignment.id);
 
       const checker = settings ? checks.checkerById(settings.checker) : null;
       let configYaml = "";
       let problem = null;
-      if (checker) {
+      if (checker?.configYaml) {
         try {
           configYaml = checker.configYaml(
             settings.config,
@@ -108,8 +110,8 @@ router.get(
         } catch (err) {
           configYaml = "";
         }
-        problem = await checker.problem();
       }
+      if (checker?.problem) problem = await checker.problem();
 
       res.json({
         checkers: checks.catalogFor(assignment.type),
@@ -150,7 +152,7 @@ router.post("/preview", requireLogin, requireRole("teacher"), (req, res) => {
       .json({ error: "Для этого типа задания автоматическая проверка не предусмотрена" });
   }
   const checker = checks.checkerById(String(given.checker || available[0].id));
-  if (!checker) return res.status(400).json({ error: "Неизвестная проверка" });
+  if (!checker?.APPLIES_TO.includes(type)) return res.status(400).json({ error: "Неизвестная проверка" });
 
   try {
     const assignmentId = parseInt(req.body.assignmentId, 10);
@@ -159,7 +161,7 @@ router.post("/preview", requireLogin, requireRole("teacher"), (req, res) => {
     });
     const references = checker.validateReferences(given.references);
     res.json({
-      configYaml: checker.configYaml(
+      configYaml: checker.configYaml?.(
         config,
         references.map((reference) => `${reference.slot}.puml`)
       ),
@@ -218,7 +220,12 @@ router.post("/run", requireLogin, async (req, res, next) => {
       }
       assignment = assignmentById(req.body.assignmentId);
       studentId = req.session.user.id;
-      if (source === null) {
+      if (assignment?.type === "code") {
+        const project = readProject(req.body);
+        files = project.files;
+        filename = project.entry;
+        source = validateProject(files, filename).content;
+      } else if (source === null) {
         return res.status(400).json({ error: "Нечего проверять" });
       }
     }
@@ -260,6 +267,7 @@ router.post("/run", requireLogin, async (req, res, next) => {
       throw err;
     }
   } catch (err) {
+    if (err instanceof SandboxError) return res.status(400).json({ error: err.message });
     next(err);
   }
 });

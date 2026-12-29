@@ -189,12 +189,51 @@ async function renderNewAssignmentForm() {
   renderAssignmentForm(null, groups, groupsError);
 }
 
+function assignmentHeading(title, help, field) {
+  const caption = field
+    ? `<label for="${field}">${escapeHtml(title)}</label>`
+    : escapeHtml(title);
+  return `<div class="assignment-heading"${field ? ` id="${field}-heading"` : ""}>
+    <h3>${caption}</h3>
+    <span class="assignment-help">
+      <button type="button" aria-label="Подсказка: ${escapeHtml(title)}">?</button>
+      <span class="assignment-tip" role="tooltip" hidden>${escapeHtml(help)}</span>
+    </span>
+  </div>`;
+}
+
+function wireAssignmentTips(main) {
+  const tips = main.querySelectorAll(".assignment-help");
+  tips.forEach((wrapper, i) => {
+    const button = wrapper.querySelector("button");
+    const tip = wrapper.querySelector(".assignment-tip");
+    tip.id = "assignment-tip-" + i;
+    button.setAttribute("aria-describedby", tip.id);
+    const show = () => {
+      for (const other of tips) other.querySelector(".assignment-tip").hidden = true;
+      tip.hidden = false;
+      const rect = button.getBoundingClientRect();
+      const below = window.innerHeight - rect.bottom;
+      tip.classList.toggle("above", below < tip.offsetHeight + 12 && rect.top > below);
+    };
+    wrapper.onmouseenter = button.onfocus = button.onclick = show;
+    wrapper.onmouseleave = () => {
+      if (!button.matches(":focus-visible")) tip.hidden = true;
+    };
+    button.onblur = () => { tip.hidden = true; };
+    button.onkeydown = event => {
+      if (event.key === "Escape") tip.hidden = true;
+    };
+  });
+}
+
 // One form for both creating and editing. `existing` is null when creating,
 // otherwise { assignment, files, starterFiles, groupRules, groups } as
 // returned by the API; `groups` is passed separately when creating.
 function renderAssignmentForm(existing, newGroups, groupsError) {
   const editing = !!existing;
   const assignment = editing ? existing.assignment : null;
+  const diagramCheck = assignment?.type === "diagram" ? existing.check : null;
   editingAssignmentId = editing ? assignment.id : null;
   removedHandoutIds = [];
 
@@ -213,19 +252,19 @@ function renderAssignmentForm(existing, newGroups, groupsError) {
 
   const main = document.getElementById("main-content");
   main.innerHTML = `
-    <div class="card">
+    <div class="card assignment-form">
       ${editing ? '<button class="secondary" id="cancel-edit-btn">← Назад</button>' : ""}
       <h2 style="${editing ? "margin-top:10px" : ""}">${
         editing ? "Редактирование задания" : "Новое задание"
       }</h2>
       <div class="form-row">
-        <label>Название</label>
+        ${assignmentHeading("Название", "Это название увидят ученики в списке заданий и вы в ведомости.", "a-title")}
         <input id="a-title" placeholder="например: Циклы — FizzBuzz" value="${
           editing ? escapeHtml(assignment.title) : ""
         }">
       </div>
       <div class="form-row">
-        <label>Тип задания</label>
+        ${assignmentHeading("Тип задания", "Тип можно изменить, пока ученики не начали работу.", "a-type")}
         <select id="a-type" ${editing ? "" : ""}>
           ${ASSIGNMENT_TYPES.map(
             (t) =>
@@ -234,49 +273,25 @@ function renderAssignmentForm(existing, newGroups, groupsError) {
               }>${t.label}</option>`
           ).join("")}
         </select>
-        ${
-          editing
-            ? '<span class="muted" style="font-size:12px">Тип можно изменить, только пока никто из учеников не начал работу.</span>'
-            : ""
-        }
       </div>
       <div class="form-row">
-        <label>Описание и указания</label>
+        ${assignmentHeading("Описание и указания", "Укажите условие задания и требования к работе. Переносы строк сохранятся.", "a-desc")}
         <textarea id="a-desc" rows="4" placeholder="Опишите задание…">${
           editing ? escapeHtml(assignment.description || "") : ""
         }</textarea>
       </div>
-      ${
-        editing
-          ? `<div class="form-row">
-               <label>Прикреплённые методички</label>
-               <div id="existing-handouts"></div>
-             </div>`
-          : ""
-      }
       <div class="form-row">
-        <label>${editing ? "Добавить методички" : "Методички (необязательно)"}</label>
+        ${assignmentHeading("Методички (необязательно)", `До ${MAX_UPLOAD_FILES} файлов по ${MAX_UPLOAD_MB} МБ каждый. Ученики смогут скачать их из задания. Допустимые форматы: ${ALLOWED_UPLOAD_EXTENSIONS.join(", ")}.`, "a-files")}
+        ${editing ? '<div id="existing-handouts"></div>' : ""}
         <input type="file" id="a-files" multiple accept="${ALLOWED_UPLOAD_EXTENSIONS.join(",")}">
-        <span class="muted" style="font-size:12px">
-          PDF, DOCX и подобные документы — до ${MAX_UPLOAD_MB} МБ каждый,
-          не больше ${MAX_UPLOAD_FILES} файлов. Ученики смогут скачать их из задания.
-        </span>
         <div id="a-files-list"></div>
       </div>
       <div class="form-row">
-        <label>Сроки и баллы по группам</label>
+        ${assignmentHeading("Сроки и баллы по группам", "Чтобы выдать задание группе, укажите дедлайн или максимальный балл. Без максимума нельзя поставить оценку. Если оба поля пусты, ученики увидят «не требует выполнения». Для опроса достаточно указать дедлайн.")}
         ${renderGroupRuleEditor(groups || [], ruleByGroup, groupsProblem)}
       </div>
       <div class="form-row" id="starter-code-row">
-        <label>Стартовый проект</label>
-        <span class="muted" style="font-size:12px" id="starter-hint-code">
-          Файлы, с которыми открывается редактор ученика. Запуск начинается
-          с того, который помечен <span class="entry-badge">main</span>.
-        </span>
-        <span class="muted" style="font-size:12px" id="starter-hint-diagram">
-          Диаграмма, с которой открывается редактор ученика. У задания-диаграммы
-          один файл .puml — его ученик и правит.
-        </span>
+        ${assignmentHeading("Стартовый проект", "Файлы, с которыми ученик начнёт работу.", "a-starter")}
         <div class="editor-layout" style="margin-top:6px">
           <div class="file-tree wide" id="starter-tree" style="height:260px">
             <div class="file-tree-header">Файлы</div>
@@ -293,26 +308,20 @@ function renderAssignmentForm(existing, newGroups, groupsError) {
           <textarea id="a-starter" style="font-family: var(--font-mono); flex:1; height:260px; resize:vertical"></textarea>
         </div>
       </div>
-      ${renderCheckRow(editing ? existing.check : null)}
+      ${renderCheckRow(diagramCheck)}
+      <div class="form-row" id="java-tests"></div>
       <div class="form-row" id="network-row">
+        ${assignmentHeading("Доступ к сети", "Программа сможет скачивать файлы из раздела «Файлы по сети» по HTTP. Доступа в интернет нет. Включайте только для сетевых лабораторных.")}
         <label class="checkbox-label">
           <input type="checkbox" id="a-network"${
             editing && assignment.network_access ? " checked" : ""
           }>
           Разрешить скачивание файлов по сети
         </label>
-        <span class="muted" style="font-size:12px">
-          Программа ученика сможет обращаться по HTTP к файлам из раздела
-          «Файлы по сети». Ничего другого из песочницы не доступно: ни интернет,
-          ни этот сервер. Нужно для заданий на сетевое программирование.
-        </span>
         <div id="network-files" class="muted" style="font-size:12px; margin-top:4px"></div>
       </div>
       <div class="form-row" id="starter-text-row" style="display:none">
-        <label>Начальный текст (необязательно)</label>
-        <span class="muted" style="font-size:12px">
-          Текст, с которым откроется поле ответа ученика — заготовка или подсказка.
-        </span>
+        ${assignmentHeading("Начальный текст (необязательно)", "Заготовка или подсказка, с которой откроется поле ответа ученика.", "a-starter-text")}
         <textarea id="a-starter-text" rows="6" style="margin-top:6px">${
           editing && assignment.type === "text"
             ? escapeHtml(assignment.starter_code || "")
@@ -320,12 +329,12 @@ function renderAssignmentForm(existing, newGroups, groupsError) {
         }</textarea>
       </div>
       <div class="form-row" id="test-row" style="display:none">
-        <label>Тест</label>
+        ${assignmentHeading("Тест", "Если начало не задано, тест доступен сразу. Срок окончания задаётся по группам. Отсчёт начинается при открытии вопросов. Когда время истечёт, сохранённые ответы отправятся автоматически. Открытый ответ без эталона проверяет преподаватель.")}
         <div class="test-settings">
           <label class="inline-label">Вид
             <select id="t-kind">
-              <option value="graded">Обычный тест — с правильными ответами и оценкой</option>
-              <option value="survey">Тест-опрос — без правильных ответов и без оценки</option>
+              <option value="graded">Обычный тест</option>
+              <option value="survey">Тест-опрос</option>
             </select>
           </label>
           <label class="inline-label">Время на решение, мин
@@ -336,23 +345,10 @@ function renderAssignmentForm(existing, newGroups, groupsError) {
             <input type="datetime-local" id="t-from">
           </label>
         </div>
-        <span class="muted" style="font-size:12px">
-          Решать можно только между «доступен с» и дедлайном выше. Пустое «доступен с»
-          означает «сразу». Время на решение отсчитывается с того момента, когда ученик
-          открыл вопросы; когда оно выходит, ответы отправляются сами.
-        </span>
         <div id="t-questions"></div>
         <button class="secondary" id="t-add-question" type="button">+ Добавить вопрос</button>
       </div>
 
-      <div class="form-row" id="freeform-note-row" style="display:none">
-        <label>Что сдают ученики</label>
-        <span class="muted" style="font-size:12px">
-          Ученики прикладывают до ${MAX_STUDENT_FILES} файлов, по ${MAX_STUDENT_MB} МБ каждый.
-          Архивы и программы (zip, rar, exe и подобные) не принимаются.
-          Готовить здесь ничего не нужно.
-        </span>
-      </div>
       <button id="create-assignment-btn">${
         editing ? "Сохранить изменения" : "Создать задание"
       }</button>
@@ -369,20 +365,21 @@ function renderAssignmentForm(existing, newGroups, groupsError) {
     const type = typeSelect.value;
     document.getElementById("starter-code-row").style.display =
       type === "code" || type === "diagram" ? "" : "none";
-    const codeHint = document.getElementById("starter-hint-code");
-    const diagramHint = document.getElementById("starter-hint-diagram");
-    if (codeHint) codeHint.hidden = type === "diagram";
-    if (diagramHint) diagramHint.hidden = type !== "diagram";
+    document.querySelector("#starter-code-row .assignment-tip").textContent = type === "diagram"
+      ? "Ученик начнёт с этой диаграммы и будет редактировать один файл .puml."
+      : "Эти файлы откроются в редакторе ученика. Запуск начинается с файла, отмеченного main.";
+    document.querySelector("#a-type-heading .assignment-tip").textContent =
+      "Тип можно изменить, пока ученики не начали работу." + (type === "freeform"
+        ? ` Ученик прикладывает до ${MAX_STUDENT_FILES} файлов по ${MAX_STUDENT_MB} МБ и нажимает «Сдать». Архивы и программы не принимаются.`
+        : type === "test" ? " В обычном тесте есть правильные ответы и оценка. В опросе их нет." : "");
     // Switching type on a new assignment swaps the starter for the one that
     // type needs - but only while it is still the untouched default, so a
     // starter the teacher has written is never thrown away.
     if (!editing) swapStarterForType(type);
     document.getElementById("starter-text-row").style.display =
       type === "text" ? "" : "none";
-    document.getElementById("freeform-note-row").style.display =
-      type === "freeform" ? "" : "none";
     document.getElementById("test-row").style.display = type === "test" ? "" : "none";
-    // Автопроверка пока бывает только у диаграмм (см. checks/).
+    document.getElementById("java-tests").hidden = type !== "code";
     document.getElementById("check-row").style.display =
       type === "diagram" ? "" : "none";
     // У диаграммы один файл, поэтому дерева проекта у неё нет - ни здесь, ни
@@ -407,6 +404,9 @@ function renderAssignmentForm(existing, newGroups, groupsError) {
   (async () => {
     const box = document.getElementById("network-files");
     if (!box) return;
+    const network = document.getElementById("a-network");
+    network.onchange = () => { box.hidden = !network.checked; };
+    network.onchange();
     try {
       const data = await api("/api/mirror");
       box.innerHTML =
@@ -453,7 +453,11 @@ function renderAssignmentForm(existing, newGroups, groupsError) {
   applyTypeToForm();
 
   if (editing) {
-    document.getElementById("cancel-edit-btn").onclick = () => selectAssignment(assignment);
+    document.getElementById("cancel-edit-btn").onclick = () => {
+      if (new URLSearchParams(location.search).get("edit") === "1") {
+        location.href = "/assignments";
+      } else selectAssignment(assignment);
+    };
     existingHandouts = existing.files || [];
     renderExistingHandouts();
 
@@ -487,7 +491,9 @@ function renderAssignmentForm(existing, newGroups, groupsError) {
   document.getElementById("starter-add-local-btn").onclick = addLocalStarterFile;
   document.getElementById("starter-local-file-input").onchange = onStarterLocalFilesChosen;
   renderStarterTree();
-  wireCheckRow(editing ? existing.check : null);
+  wireCheckRow(diagramCheck);
+  const collectJavaTests = setupJavaTests(existing?.check);
+  wireAssignmentTips(main);
 
   document.getElementById("create-assignment-btn").onclick = async () => {
     const title = document.getElementById("a-title").value.trim();
@@ -513,7 +519,8 @@ function renderAssignmentForm(existing, newGroups, groupsError) {
         groupRules: collectGroupRules(),
         networkAccess: document.getElementById("a-network").checked,
         removeFileIds: removedHandoutIds,
-        ...(typeSelect.value === "diagram" ? { check: collectCheckSpec() } : {}),
+        check: typeSelect.value === "diagram" ? collectCheckSpec()
+          : typeSelect.value === "code" ? collectJavaTests() : null,
         ...(typeSelect.value === "test"
           ? {
               testKind: document.getElementById("t-kind").value,
@@ -707,7 +714,7 @@ function renderTestQuestions() {
       ${
         question.kind === "open" && graded
           ? `<textarea class="tq-expected" rows="1"
-                   placeholder="Ожидаемый ответ (необязательно — без него вопрос проверяете вы)">${escapeHtml(
+                   placeholder="Ожидаемый ответ (необязательно)">${escapeHtml(
                      question.expectedAnswer
                    )}</textarea>`
           : ""
@@ -780,10 +787,6 @@ function renderTestQuestions() {
 function renderExistingHandouts() {
   const box = document.getElementById("existing-handouts");
   if (!box) return;
-  if (existingHandouts.length === 0) {
-    box.innerHTML = '<p class="muted" style="font-size:12px">Методички не прикреплены.</p>';
-    return;
-  }
   box.innerHTML = "";
   existingHandouts.forEach((file) => {
     const marked = removedHandoutIds.includes(file.id);
@@ -1472,17 +1475,11 @@ function renderCheckRow(existing) {
 
   return `
     <div class="form-row" id="check-row" style="display:none">
-      <label>Автоматическая проверка</label>
+      ${assignmentHeading("Автоматическая проверка", "Диаграмма сравнивается со всеми эталонами. Вердикт определяется по лучшему совпадению. Ученик увидит замечания без эталона. Оценку выставляете вы.")}
       <label class="checkbox-label">
         <input type="checkbox" id="c-enabled"${enabled ? " checked" : ""}>
         Сравнивать работы с эталонами
       </label>
-      <span class="muted" style="font-size:12px">
-        Диаграмма ученика сравнивается с каждым эталоном, и по лучшему из них
-        выносится вердикт: «принято», «не принято» или «нужна проверка
-        преподавателя». Оценку проверка не ставит никогда — только показывает,
-        что и где расходится. Ученик видит замечания без текста эталонов.
-      </span>
       ${
         problem
           ? `<div class="form-message error" style="margin-top:6px">${escapeHtml(
@@ -1491,9 +1488,7 @@ function renderCheckRow(existing) {
           : ""
       }
       <div id="check-body" style="margin-top:8px">
-        <div class="check-refs-header">
-          Эталоны — до ${MAX_CHECK_REFERENCES}. Все считаются верными решениями.
-        </div>
+        ${assignmentHeading("Эталоны", `Добавьте до ${MAX_CHECK_REFERENCES} правильных решений. Без эталонов проверка не запускается.`)}
         <div id="check-refs"></div>
         <div class="file-tree-actions" style="padding:0; margin:6px 0 14px">
           <button class="secondary" id="check-add-ref" type="button">+ Эталон</button>
@@ -1503,6 +1498,7 @@ function renderCheckRow(existing) {
                  multiple hidden>
         </div>
 
+        ${assignmentHeading("Требования к диаграмме", "Без обязательного класса или связи работа не принимается. Синонимы считаются одним названием. Укажите по одной группе синонимов в строке.")}
         <div class="check-grid">
           <label class="inline-label">Обязательные классы
             <textarea id="c-required-classes" rows="3"
@@ -1523,12 +1519,8 @@ function renderCheckRow(existing) {
               )}</textarea>
           </label>
         </div>
-        <span class="muted" style="font-size:12px">
-          Без обязательного класса или связи работа не принимается. Синонимы —
-          названия, которые считаются тем же самым, по одной группе в строке.
-        </span>
-
-        <div class="check-grid" style="margin-top:12px">
+        ${assignmentHeading("Пороги проверки", "Сходство измеряется от 0 до 1. Выше порога принятия работа принимается, ниже порога отклонения отклоняется. Промежуточный результат или превышение допустимой доли лишних классов требуют решения преподавателя.")}
+        <div class="check-grid">
           <label class="inline-label">Порог принятия
             <input type="number" id="c-accept" min="0" max="1" step="0.01"
                    value="${thresholds.accept}">
@@ -1542,14 +1534,8 @@ function renderCheckRow(existing) {
                    value="${config.extra_classes_max}">
           </label>
         </div>
-        <span class="muted" style="font-size:12px">
-          Сходство считается от 0 до 1. Выше порога принятия — «принято», ниже
-          порога отклонения — «не принято», между ними работа уходит
-          преподавателю. Лишних классов больше указанной доли от эталона —
-          тоже к преподавателю.
-        </span>
-
-        <div class="check-grid" style="margin-top:12px">
+        ${assignmentHeading("Веса критериев", "Чем больше вес, тем сильнее критерий влияет на результат. Сумма весов должна равняться 1.")}
+        <div class="check-grid">
           <label class="inline-label">C1 — классы
             <input type="number" id="c-w1" min="0" max="1" step="0.05" value="${weights.c1}">
           </label>
@@ -1569,6 +1555,7 @@ function renderCheckRow(existing) {
         <div class="muted" style="font-size:12px" id="c-weight-sum"></div>
 
         <div style="margin-top:10px">
+          ${assignmentHeading("Предупреждения", "Расхождения попадут в отчёт преподавателю и не повлияют на вердикт.")}
           <label class="checkbox-label">
             <input type="checkbox" id="c-check-types"${
               config.check_types ? " checked" : ""
@@ -1581,10 +1568,6 @@ function renderCheckRow(existing) {
             }>
             Предупреждать о несовпадении видимости
           </label>
-          <span class="muted" style="font-size:12px">
-            На вердикт это не влияет: расхождения просто попадают в отчёт
-            преподавателю.
-          </span>
         </div>
 
         <div style="margin-top:12px">
@@ -1765,7 +1748,7 @@ function wireCheckRow(existing) {
   const body = document.getElementById("check-body");
   const enabled = document.getElementById("c-enabled");
   const applyEnabled = () => {
-    body.style.opacity = enabled.checked ? "1" : "0.55";
+    body.hidden = !enabled.checked;
   };
   enabled.onchange = applyEnabled;
   applyEnabled();
@@ -1813,10 +1796,7 @@ function renderGroupRuleEditor(groups, ruleByGroup, problem) {
            Учебных групп пока нет, а сроки и баллы задаются только по группам —
            выдать это задание будет некому. Добавьте ученикам учебные группы.
          </div>`
-      : `<span class="muted" style="font-size:12px">
-           Если у группы не заданы ни дедлайн, ни балл, задание ей не выдаётся:
-           ученики увидят его в списке с пометкой «не требует выполнения».
-         </span>`;
+      : "";
 
   const rows = groups
     .map((groupName) => {
@@ -1884,12 +1864,8 @@ async function editActiveAssignment() {
     const existing = await api(`/api/assignments/${activeAssignment.id}`);
     // The automatic check lives behind its own endpoint: the assignment
     // record carries no reference diagrams, and they are teacher-only.
-    if (existing.assignment && existing.assignment.type === "diagram") {
-      try {
-        existing.check = await api(`/api/checks/assignment/${activeAssignment.id}`);
-      } catch {
-        existing.check = null;
-      }
+    if (["diagram", "code"].includes(existing.assignment?.type)) {
+      existing.check = await api(`/api/checks/assignment/${activeAssignment.id}`);
     }
     renderAssignmentForm(existing);
   } catch (err) {
@@ -1898,7 +1874,12 @@ async function editActiveAssignment() {
 }
 
 async function deleteActiveAssignment() {
-  const assignment = activeAssignment;
+  if (await requestAssignmentDeletion(activeAssignment)) {
+    window.location.href = "/assignments";
+  }
+}
+
+async function requestAssignmentDeletion(assignment) {
   let impact;
   try {
     impact = await api(`/api/assignments/${assignment.id}/impact`);
@@ -1913,6 +1894,7 @@ async function deleteActiveAssignment() {
     "Вместе с ним у всех учеников удалятся:",
     `  • сохранённых версий: ${impact.submissions} (учеников: ${impact.students})`,
     `  • оценок: ${impact.grades}`,
+    ...(impact.uploads ? [`  • прикреплённых файлов учеников: ${impact.uploads}`] : []),
     `  • сообщений в обсуждениях: ${impact.messages}`,
     ...(impact.testAttempts
       ? [`  • пройденных тестов: ${impact.testAttempts} (вопросы и ответы)`]
@@ -1925,9 +1907,7 @@ async function deleteActiveAssignment() {
 
   try {
     await api(`/api/assignments/${assignment.id}`, { method: "DELETE" });
-    activeAssignment = null;
-    activeStudent = null;
-    window.location.href = "/assignments";
+    return true;
   } catch (err) {
     alert("Не удалось удалить задание: " + err.message);
   }
@@ -2202,8 +2182,8 @@ async function openVersion(v) {
   // here: what the teacher marks is what the student handed in.
   if (activeAssignment.type === "diagram") {
     await loadVersionRenders(v.id);
-    await loadCheckForVersion(v.id);
   }
+  await loadCheckForVersion(v.id);
 
   const entry = viewerFiles.find((f) => f.isEntry) || viewerFiles[0];
   showFile(entry.filename);
@@ -2222,8 +2202,7 @@ async function openVersion(v) {
 let checkReferenceCache = null; // эталоны задания вместе с отрисовкой
 
 function renderCheckCard() {
-  // Карточка существует только у диаграмм: больше проверять пока нечего.
-  if (activeAssignment.type !== "diagram") return "";
+  if (!["code", "diagram"].includes(activeAssignment.type)) return "";
   return `
     <div class="card check-card" id="check-card" hidden>
       <h3>Автоматическая проверка</h3>
@@ -2244,15 +2223,16 @@ function wireCheckCard() {
   if (!button) return;
   button.onclick = async () => {
     if (!activeVersion) return alert("Выберите версию работы");
+    const submissionId = activeVersion.id;
     button.disabled = true;
     const label = button.textContent;
     button.textContent = "Проверяю…";
     try {
       const { run } = await api("/api/checks/run", {
         method: "POST",
-        body: JSON.stringify({ submissionId: activeVersion.id }),
+        body: JSON.stringify({ submissionId }),
       });
-      showCheckRun(run);
+      if (activeVersion?.id === submissionId) showCheckRun(run);
     } catch (err) {
       alert("Не удалось проверить: " + err.message);
     } finally {
@@ -2271,6 +2251,7 @@ async function loadCheckForVersion(submissionId) {
     const { configured, run } = await api(
       `/api/checks/runs/submission/${submissionId}`
     );
+    if (activeVersion?.id !== submissionId) return;
     if (!configured) {
       card.hidden = true;
       return;
@@ -2302,7 +2283,7 @@ function showCheckRun(run) {
 
   verdict.innerHTML = verdictBadge(run.verdict);
   const parts = [];
-  if (run.score !== null && run.score !== undefined) {
+  if (run.checker !== "java-output" && run.score !== null && run.score !== undefined) {
     parts.push(`сходство ${Number(run.score).toFixed(3)}`);
   }
   if (run.report && run.report.best_reference) {
@@ -2321,7 +2302,18 @@ function showCheckRun(run) {
         String(run.teacherReport || "").replace(/^#[^\n]*\n/, "")
       );
 
-  showCheckReference(run);
+  if (run.checker === "java-output" && run.report?.tests) {
+    reference.innerHTML = run.report.tests.map((test, i) => {
+      const fields = [["Ввод", test.input], ["Эталонный вывод", test.expected],
+        ["Вывод программы", test.actual], ["Диагностика", test.diagnostic || undefined]];
+      return `<details class="check-reference" ${test.passed ? "" : "open"}>
+        <summary>${i + 1}. ${escapeHtml(test.name)} — ${escapeHtml(test.status)}</summary>
+        ${fields.filter(([, text]) => text !== undefined).map(([label, text]) =>
+          `<b>${label}</b><pre class="check-yaml">${text === "" ? "(пусто)" : escapeHtml(text)}</pre>`
+        ).join("")}
+      </details>`;
+    }).join("");
+  } else showCheckReference(run);
 }
 
 // Эталон, с которым работу сравнили. Открывается по щелчку: это материал
